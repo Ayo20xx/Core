@@ -5,14 +5,13 @@ FastAPI + PostgreSQL + SQLAlchemy banking core. `docs/requirements.md` is the au
 ## Setup and commands
 
 - Python 3.12 venv at `.venv`; dependencies pinned in `requirements.txt`. There is no `pyproject.toml` or installed package, so invoke tools from the repo root as `.venv/bin/python -m <tool>` or `.venv/bin/<tool>`.
-- Config is loaded from `.env` by pydantic-settings in `app/core/config.py`, not from environment variables alone. `.env` is gitignored; create it from `.env.example`, but correct `DATABASE_URL` to match `docker-compose.yml`: dev Postgres is on host port **5442** (not 5432), user `core_user`, db `core_db`. `.env.example` is stale.
-- Dev DB: `docker compose up -d db` (postgres:16, container 5432 → host 5442, healthcheck). **Docker daemon must be running** for integration tests and `alembic` commands.
+- Config is loaded from `.env` by pydantic-settings in `app/core/config.py`. `.env` is gitignored; create it from `.env.example`. The example's database URL matches `docker-compose.yml` (Postgres host port **5442**, user `core_user`, db `core_db`); set `JWT_SECRET_KEY` to a random secret of at least 32 characters.
+- Dev services: `docker compose up -d db redis` (Postgres 16 on host port 5442 and Redis 7 on 6379). Integration tests require the database; auth-session integration tests also require Redis. Docker must be running for these services and Alembic commands.
 - No lint, formatter, or typecheck config/tooling exists; don't invent commands.
 
 ## Tests
 
-- Integration tests require the DB to be up.
-- Run from the repo root: `.venv/bin/python -m pytest` (one test: `.venv/bin/python -m pytest tests/integration/test_database.py -q`).
+- Run from the repo root: `.venv/bin/python -m pytest`; run the database smoke test with `.venv/bin/python -m pytest tests/integration/test_database.py -q`.
 - Bare `pytest` fails with `ModuleNotFoundError: No module named 'app'` (no packaging or conftest path setup) — always use `python -m pytest`.
 - Mark new async tests with `@pytest.mark.asyncio`; there is no pytest config changing pytest-asyncio's default strict mode.
 
@@ -20,58 +19,41 @@ FastAPI + PostgreSQL + SQLAlchemy banking core. `docs/requirements.md` is the au
 
 - `app/models/user.py` defines `User` (`__tablename__ = "users"`) using SQLAlchemy 2.x `Mapped[...]`/`mapped_column(...)`; `app/models/__init__.py` imports it so `Base.metadata` sees the table. Import every new model there or Alembic autogenerate will miss it.
 - `alembic/env.py` uses `async_engine_from_config` + `connection.run_sync` because `DATABASE_URL` is asyncpg; a synchronous `engine_from_config` fails with `MissingGreenlet`. Keep model imports in `env.py` as well.
-- Revision `044a1e648a26` ("create users table") exists in `alembic/versions/` and is applied; `alembic current` reports it as head.
+- Migrations in `alembic/versions/`: `044a1e648a26` creates users; `bd78ef120a9c` adds device sessions and refresh tokens. Check the configured database with Alembic before assuming which revision is applied.
 - `alembic.ini` sets `script_location = %(here)s/alembic` and `prepend_sys_path = .`; its placeholder `sqlalchemy.url` is overwritten at runtime by `env.py`.
 
 ## Layout and conventions
 
-- `app/main.py` is empty — FastAPI app + v1 router added; router lives in `app/api/v1/__init__.py` (empty, you attach routes).  
+- `app/main.py` creates the FastAPI app and mounts the v1 router from `app/api/v1/__init__.py`.
 - Keep the file `app/models/user.py` and the class name **`User`** (singular, as committed); do not rename to `Customer` or `Users`. The Pydantic schemas currently keep plural names (`UsersCreate`, `UsersRead`) in `app/schemas/user.py`, exported via `app/schemas/__init__.py`.
 - `EmailStr` requires `email-validator` (pinned). `UsersCreate` lowercases email because the DB unique index is case-sensitive; `UsersRead` omits `password_hash` deliberately.
 - Import the settings singleton as `from app.core.config import setting` and the URL as `Database_url` (unusual lowercase name); both are used that way in `app/db/session.py` and `alembic/env.py`.
 - `SessionDep = Annotated[AsyncSession, Depends(get_session)]` lives in `app/api/deps.py`; use it in router endpoints; repositories still receive a plain `session: AsyncSession` argument.
 
-## Roadmap — steps 1‑14 (status as of commit `ee83b91`)
+## Architecture boundaries
+
+- API routers own HTTP concerns only: route declarations, request/response schemas, status codes, cookies, and translating service/domain exceptions into HTTP responses.
+- Keep business rules and orchestration in `app/services/`. Routers must not directly access repositories, models, SQLAlchemy operations, or database transaction methods.
+- Keep persistence queries and writes in `app/repositories/`. Repositories receive an `AsyncSession`; services coordinate operations and transactions.
+- Keep infrastructure integrations and their policies out of routers. For example, auth routes must not import or call Redis, SMTP/mail, password hashing/verification, token creation, or rate-limiting logic; delegate those operations to services.
+- Auth routes should call auth/session services for registration, verification, login, refresh, logout, and session management. The router may set or clear the refresh-token cookie using service-returned credentials.
+- Map explicit domain/service exceptions at the API boundary. Do not silently swallow infrastructure or persistence errors.
+- Current known debt: `app/api/v1/auth.py` owns Redis verification/rate limits, mail sending, password verification, repository access, and verification database mutation. `app/services/session_service.py` also contains SQLAlchemy queries and transaction handling. Keep these as refactoring work; do not treat them as the desired pattern.
+
+## Current implementation status
 
 | # | Done? | What |
 |---|---|---|
-| 1 | ✅ | Finish and review the **User** SQLAlchemy model (`app/models/user.py`, `User`, `__tablename__ = "users"`). |
-| 2 | ✅ | Ensure model imports and Alembic metadata are correct (`app/models/__init__.py` imports `User`; `alembic/env.py` imports `User`). |
-| 3 | ✅ | Generate and inspect the first migration (`alembic revision --autogenerate -m "create users table"` → `044a1e648a26`). |
-| 4 | ✅ | Apply the migration and verify the database table (`alembic current` → `044a1e648a26`; 9 columns, native `uuid`, `timestamptz`, `users_pkey`, unique `ix_users_email`). |
-| 5 | ✅ | Create Pydantic registration schemas (`app/schemas/user.py`: `UsersCreate`, `UsersRead`; exported via `app/schemas/__init__.py`). |
-| 6 | 🟡 | **Password hashing** — `argon2-cffi` installed and pinned (`argon2-cffi==25.1.0`, `argon2-cffi-bindings==26.2.0`, `cffi==2.1.1`, `pycparser==3.12`); helper not yet written. |
-| 6.5 | 🟡 | **Registration service/repository/endpoint** — yours to implement; expect `UsersCreate` → hash → `User` row → `UsersRead` response. |
-| 7 | 🟡 | Email verification with expiring, single‑use codes (store `code_hash`, `expires_at`, `used_at`, `attempts` in Postgres; consume atomically). |
-| 8 | 🟡 | Login / authentication (short‑lived JWT access‑token + opaque refresh‑token flow; see trade‑off below). |
-| 9 | 🟡 | Account and Wallet models. |
-| 10 | 🟡 | Automatic EUR wallet creation after verification. |
-| 11 | 🟡 | Deposits and internal transfers. |
-| 12 | 🟡 | Double‑entry ledger, atomicity, idempotency and concurrency safety. |
-| 13 | 🟡 | Meaningful unit, integration and end‑to‑end tests. |
-| 14 | 🟡 | Polish V1 and prepare for delivery. |
+| 1–5 | ✅ | User model, Alembic metadata, user migration, and registration/read schemas exist. Two migration files exist; database application state is environment-dependent. |
+| 6 | ✅ | Argon2 password hash/verify helpers exist in `app/core/security.py`. |
+| 6.5 | 🟡 | Registration endpoint and service/repository exist. Registration flow is implemented, but auth router/service/repository responsibilities need refactoring (see known debt above). |
+| 7 | 🟡 | Email verification and resend endpoints exist, using expiring hashed codes in Redis and mail delivery. Review flow boundaries and persistence against the V1 requirements. |
+| 8 | 🟡 | Login, short-lived JWT access tokens, rotating opaque refresh tokens, and device-session endpoints exist. `UserSession`/`RefreshToken` models and a migration exist; review architecture and test coverage. |
+| 9–12 | ⏳ | Account/wallet creation, deposits, internal transfers, double-entry ledger, idempotency, and reversals are not implemented yet. |
+| 13 | 🟡 | Tests cover database connectivity, mail, verification, and auth sessions; financial workflows and broader end-to-end/concurrency scenarios remain. |
+| 14 | ⏳ | V1 delivery polish remains. |
 
-**Current blockers:** Docker daemon stopped; `app/api/deps.py` (SessionDep alias) and argon2‑cffi are installed but not yet used in code. `app/main.py` empty → FastAPI app + v1 router added; `app/api/v1/__init__.py` empty router.
-
-## Token‑auth trade‑off (step 8)
-
-| Aspect | JWT access‑token | Opaque refresh‑token |
-|---|---|---|
-| **Storage** | Stateless on client; nothing to server between requests. | Stored hashed row in DB (`refresh_tokens` table or `users` column). |
-| **Revocation** | Hard — need separate blacklist or very short TTL (5‑15 min). | Trivial — delete the row; next refresh fails immediately. |
-| **CSRF / XSS risk** | Access tokens in `localStorage` → XSS risk. | Refresh tokens stored in `httpOnly` cookie → immune to XSS. |
-| **Login flow** | Client sends JWT; server validates signature locally (fast). | Client sends refresh token; server validates hash+expiry+rotation in DB; issues new access‑token + new refresh token. |
-| **Auditability** | Claims visible; can embed `email_verified_at`/`is_active` but become stale. | Every use touches DB → always check latest `email_verified_at`/`is_active`. |
-| **Recommendation for V1** | **Short‑lived JWT access‑tokens** (15 min TTL) with `sub` = user‑id and baked‑in claims. ✅ **Opaque refresh‑tokens** stored in DB with `expires_at`, `revoked_at`, `rotation_count`. Logout = DELETE the row. |
-
-## What to do now
-
-1. Add a `refresh_tokens` table (or a `token` column on `users` with `expires_at`, `revoked_at`).  
-2. Implement the refresh endpoint: hash the incoming token, compare to DB, check expiry, rotate, issue new access‑token + new refresh token.  
-3. Keep access‑token JWT very short (10‑20 min) so you rarely need to revoke it; if you must, just delete the refresh row and the client will stop getting new access tokens.  
-4. Skip a blacklist for now; it’s only needed if you ever need to revoke a specific JWT before its natural expiry.
-
-If you’d like, I can write the opaque‑refresh storage + rotation snippet for you, or just the login‑only access‑token flow first.
+The current auth implementation uses short-lived JWT access tokens and rotating opaque refresh tokens. Check the existing models, migrations, services, and tests before changing this design.
 
 ▣  Build · Nemotron 3.5 Lightning Free · 2m 42s
 hm let me take my time to decide 
