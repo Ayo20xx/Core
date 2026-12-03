@@ -103,9 +103,12 @@ async def verify_code(
     body: VerificationCodeCreate,
     redis: RedisDep,
 ) -> UsersRead:
-    email = str(body.email).strip().lower()
     try:
-        user = await VerificationService(redis).verify(session, email, body.code)
+        user = await VerificationService(redis).verify(
+            session,
+            body.email,
+            body.code,
+        )
     except VerificationCodeNotFound as exc:
         raise HTTPException(status_code=400, detail="Code expired or not found") from exc
     except VerificationCodeAlreadyUsed as exc:
@@ -131,9 +134,8 @@ async def resend_verification_code(
     body: VerificationEmailRequest,
     redis: RedisDep,
 ) -> dict[str, str]:
-    email = str(body.email).strip().lower()
     try:
-        await VerificationService(redis).resend(session, email)
+        await VerificationService(redis).resend(session, body.email)
     except VerificationUserNotFound as exc:
         raise HTTPException(status_code=404, detail="User not found") from exc
     except EmailAlreadyVerified as exc:
@@ -163,7 +165,7 @@ async def login(
     rate_limiter = LoginRateLimiter(redis)
     client_ip = request.client.host if request.client else None
     try:
-        await rate_limiter.check(str(body.email), client_ip)
+        await rate_limiter.check(body.email, client_ip)
     except LoginAttemptsExceeded as exc:
         raise HTTPException(
             status_code=429,
@@ -175,10 +177,10 @@ async def login(
             detail="Login is temporarily unavailable",
         ) from exc
 
-    user = await AuthRepository().get_by_email(db, email=str(body.email))
+    user = await AuthRepository().get_by_email(db, email=body.email)
     if user is None:
         try:
-            await rate_limiter.record_failure(str(body.email), client_ip)
+            await rate_limiter.record_failure(body.email, client_ip)
         except LoginRateLimitUnavailable as exc:
             raise HTTPException(
                 status_code=503,
@@ -190,7 +192,7 @@ async def login(
         verify_password_hash(body.password, user.password_hash)
     except VerifyMismatchError as exc:
         try:
-            await rate_limiter.record_failure(str(body.email), client_ip)
+            await rate_limiter.record_failure(body.email, client_ip)
         except LoginRateLimitUnavailable as redis_exc:
             raise HTTPException(
                 status_code=503,
@@ -204,7 +206,7 @@ async def login(
         raise HTTPException(status_code=403, detail="This account is inactive")
 
     try:
-        await rate_limiter.reset(str(body.email), client_ip)
+        await rate_limiter.reset(body.email, client_ip)
     except LoginRateLimitUnavailable as exc:
         raise HTTPException(
             status_code=503,
