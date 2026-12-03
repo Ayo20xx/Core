@@ -143,7 +143,9 @@ async def test_register_and_verify_successfully(monkeypatch, verification_setup)
     assert len(FakeMail.codes) == 1
     code = FakeMail.codes[0]
     assert len(code) == 6 and code.isascii() and code.isdecimal()
-    assert await redis.get(f"verification:code:{user.email}") is not None
+    stored_code = await redis.get(f"verification:code:{user.email}")
+    assert stored_code == verification_service.verification_code_digest(code)
+    assert stored_code != code
     assert (
         redis.expirations[f"verification:code:{user.email}"]
         == verification_service.CODE_TTL_SECONDS
@@ -173,7 +175,7 @@ async def test_expired_code_is_rejected(verification_setup):
     await redis.setex(
         key,
         verification_service.CODE_TTL_SECONDS,
-        PasswordHasher().hash("123456"),
+        verification_service.verification_code_digest("123456"),
     )
     redis.expired.add(key)
 
@@ -192,7 +194,7 @@ async def test_wrong_code_locks_after_five_attempts(verification_setup):
     await redis.setex(
         f"verification:code:{user.email}",
         verification_service.CODE_TTL_SECONDS,
-        PasswordHasher().hash("123456"),
+        verification_service.verification_code_digest("123456"),
     )
 
     for _ in range(4):
@@ -221,7 +223,7 @@ async def test_used_code_cannot_be_replayed(verification_setup):
     await redis.setex(
         f"verification:code:{user.email}",
         verification_service.CODE_TTL_SECONDS,
-        PasswordHasher().hash(code),
+        verification_service.verification_code_digest(code),
     )
     payload = VerificationCodeCreate(email=user.email, code=code)
 
@@ -238,7 +240,7 @@ async def test_resend_invalidates_previous_code(verification_setup):
     await redis.setex(
         f"verification:code:{user.email}",
         verification_service.CODE_TTL_SECONDS,
-        PasswordHasher().hash(old_code),
+        verification_service.verification_code_digest(old_code),
     )
 
     result = await auth.resend_verification_code(
@@ -270,7 +272,7 @@ async def test_concurrent_verification_only_succeeds_once(verification_setup):
     await redis.setex(
         f"verification:code:{user.email}",
         verification_service.CODE_TTL_SECONDS,
-        PasswordHasher().hash(code),
+        verification_service.verification_code_digest(code),
     )
     payload = VerificationCodeCreate(email=user.email, code=code)
 

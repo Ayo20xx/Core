@@ -1,19 +1,26 @@
+import hashlib
+import hmac
 import secrets
 from datetime import UTC, datetime
 
 import aiosmtplib
-from argon2.exceptions import VerifyMismatchError
 from redis.asyncio import Redis as RedisClient
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import hash_password, verify_password_hash
+from app.core.config import auth_setting
 from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.services.mail_service import MailService
 
 CODE_TTL_SECONDS = 900
 MAX_VERIFICATION_ATTEMPTS = 5
+
+
+def verification_code_digest(code: str) -> str:
+    key = auth_setting.jwt_secret_key.get_secret_value().encode("utf-8")
+    message = b"core:email-verification-code:" + code.encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
 class VerificationUnavailable(Exception):
@@ -63,7 +70,11 @@ class VerificationService:
         code = f"{secrets.randbelow(1_000_000):06d}"
         key = f"verification:code:{email}"
         try:
-            await self.redis.setex(key, CODE_TTL_SECONDS, hash_password(code))
+            await self.redis.setex(
+                key,
+                CODE_TTL_SECONDS,
+                verification_code_digest(code),
+            )
         except RedisError as exc:
             raise VerificationUnavailable from exc
 
@@ -90,15 +101,13 @@ class VerificationService:
                 await self.redis.delete(key)
                 raise VerificationAttemptsExceeded
 
-            try:
-                verify_password_hash(code, code_hash)
-            except VerifyMismatchError as exc:
+            if not secrets.compare_digest(code_hash, verification_code_digest(code)):
                 attempts = await self.redis.incr(attempts_key)
                 await self.redis.expire(attempts_key, CODE_TTL_SECONDS)
                 if attempts >= MAX_VERIFICATION_ATTEMPTS:
                     await self.redis.delete(key)
-                    raise VerificationAttemptsExceeded from exc
-                raise VerificationCodeInvalid from exc
+                    raise VerificationAttemptsExceeded
+                raise VerificationCodeInvalid
 
             consumed_hash = await self.redis.getdel(key)
             if consumed_hash != code_hash:
