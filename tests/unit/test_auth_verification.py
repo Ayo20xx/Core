@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from app.api.v1 import auth
 from app.schemas.user import LoginRequest, VerificationCodeCreate
+from app.services import login_rate_limiter, verification_service
 
 
 class FakeRedis:
@@ -81,6 +82,13 @@ class FakeRepository:
     async def get_by_email(self, _session, email: str):
         return self.user if self.user.email == email else None
 
+    async def verify_email(self, _session, email: str):
+        user = await self.get_by_email(_session, email)
+        if user is not None:
+            user.email_verified_at = datetime.now(UTC)
+            user.is_active = True
+        return user
+
 
 class FakeMail:
     codes: list[str] = []
@@ -113,8 +121,12 @@ def verification_setup(monkeypatch):
     user = make_user()
     FakeMail.codes = []
     FakeMail.fail = False
-    monkeypatch.setattr(auth, "MailService", FakeMail)
-    monkeypatch.setattr(auth, "AuthRepository", lambda: FakeRepository(user))
+    monkeypatch.setattr(verification_service, "MailService", FakeMail)
+    monkeypatch.setattr(
+        verification_service,
+        "AuthRepository",
+        lambda: FakeRepository(user),
+    )
     return redis, session, user
 
 
@@ -132,7 +144,10 @@ async def test_register_and_verify_successfully(monkeypatch, verification_setup)
     code = FakeMail.codes[0]
     assert len(code) == 6 and code.isascii() and code.isdecimal()
     assert await redis.get(f"verification:code:{user.email}") is not None
-    assert redis.expirations[f"verification:code:{user.email}"] == auth.CODE_TTL_SECONDS
+    assert (
+        redis.expirations[f"verification:code:{user.email}"]
+        == verification_service.CODE_TTL_SECONDS
+    )
 
     verified = await auth.verify_code(
         session,
@@ -155,7 +170,11 @@ def _return_user(user):
 async def test_expired_code_is_rejected(verification_setup):
     redis, session, user = verification_setup
     key = f"verification:code:{user.email}"
-    await redis.setex(key, auth.CODE_TTL_SECONDS, PasswordHasher().hash("123456"))
+    await redis.setex(
+        key,
+        verification_service.CODE_TTL_SECONDS,
+        PasswordHasher().hash("123456"),
+    )
     redis.expired.add(key)
 
     with pytest.raises(HTTPException) as error:
@@ -172,7 +191,7 @@ async def test_wrong_code_locks_after_five_attempts(verification_setup):
     redis, session, user = verification_setup
     await redis.setex(
         f"verification:code:{user.email}",
-        auth.CODE_TTL_SECONDS,
+        verification_service.CODE_TTL_SECONDS,
         PasswordHasher().hash("123456"),
     )
 
@@ -201,7 +220,7 @@ async def test_used_code_cannot_be_replayed(verification_setup):
     code = "012345"
     await redis.setex(
         f"verification:code:{user.email}",
-        auth.CODE_TTL_SECONDS,
+        verification_service.CODE_TTL_SECONDS,
         PasswordHasher().hash(code),
     )
     payload = VerificationCodeCreate(email=user.email, code=code)
@@ -218,7 +237,7 @@ async def test_resend_invalidates_previous_code(verification_setup):
     old_code = "111111"
     await redis.setex(
         f"verification:code:{user.email}",
-        auth.CODE_TTL_SECONDS,
+        verification_service.CODE_TTL_SECONDS,
         PasswordHasher().hash(old_code),
     )
 
@@ -250,7 +269,7 @@ async def test_concurrent_verification_only_succeeds_once(verification_setup):
     code = "123456"
     await redis.setex(
         f"verification:code:{user.email}",
-        auth.CODE_TTL_SECONDS,
+        verification_service.CODE_TTL_SECONDS,
         PasswordHasher().hash(code),
     )
     payload = VerificationCodeCreate(email=user.email, code=code)
@@ -301,6 +320,7 @@ def test_verification_code_requires_six_ascii_digits():
 @pytest.mark.asyncio
 async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setup):
     _redis, session, user = verification_setup
+    monkeypatch.setattr(auth, "AuthRepository", lambda: FakeRepository(user))
 
     def reject_password(_password: str, _password_hash: str):
         raise VerifyMismatchError
@@ -315,7 +335,7 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
         password="wrong-password",
     )
 
-    for _ in range(auth.LOGIN_EMAIL_FAILURE_LIMIT):
+    for _ in range(login_rate_limiter.LOGIN_EMAIL_FAILURE_LIMIT):
         with pytest.raises(HTTPException) as error:
             await auth.login(session, body, request, Response(), _redis)
         assert error.value.status_code == 401

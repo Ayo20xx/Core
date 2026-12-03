@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -33,3 +34,13 @@ class AuthRepository:
         statement = select(User).where(User.email == email)
         result = await session.execute(statement)
         return result.scalar_one_or_none()
+
+    async def verify_email(self, session: AsyncSession, email: str) -> User | None:
+        user = await self.get_by_email(session, email)
+        if user is None:
+            return None
+
+        user.email_verified_at = datetime.now(UTC)
+        user.is_active = True
+        session.add(user)
+        return user

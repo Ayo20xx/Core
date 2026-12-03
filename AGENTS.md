@@ -38,7 +38,7 @@ FastAPI + PostgreSQL + SQLAlchemy banking core. `docs/requirements.md` is the au
 - Keep infrastructure integrations and their policies out of routers. For example, auth routes must not import or call Redis, SMTP/mail, password hashing/verification, token creation, or rate-limiting logic; delegate those operations to services.
 - Auth routes should call auth/session services for registration, verification, login, refresh, logout, and session management. The router may set or clear the refresh-token cookie using service-returned credentials.
 - Map explicit domain/service exceptions at the API boundary. Do not silently swallow infrastructure or persistence errors.
-- Current known debt: `app/api/v1/auth.py` owns Redis verification/rate limits, mail sending, password verification, repository access, and verification database mutation. `app/services/session_service.py` also contains SQLAlchemy queries and transaction handling. Keep these as refactoring work; do not treat them as the desired pattern.
+- Current known debt: verification-code and login rate-limit policies are in services, but `app/api/v1/auth.py` still owns login password verification and repository access. `app/services/session_service.py` also contains SQLAlchemy queries and transaction handling. Keep these as refactoring work; do not treat them as the desired pattern.
 
 ## Current implementation status
 
