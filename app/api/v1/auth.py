@@ -247,7 +247,8 @@ async def refresh_access_token(
     except InvalidRefreshToken:
         error_response = JSONResponse(
             status_code=401,
-            content={"detail": "Refresh token is invalid or expired"},
+            content={"detail": "Refresh tok\
+                     en is invalid or expired"},
         )
         _clear_refresh_cookie(error_response)
         return error_response

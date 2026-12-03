@@ -1,4 +1,5 @@
 from app.schemas.user import (
+    NormalizedEmail,
     UsersCreate,
     UsersRead,
     VerificationCodeCreate,
@@ -9,6 +10,7 @@ from app.schemas.user import (
 )
 
 __all__ = [
+    "NormalizedEmail",
     "UsersCreate",
     "UsersRead",
     "VerificationCodeCreate",

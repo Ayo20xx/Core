@@ -6,27 +6,22 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     EmailStr,
+    AfterValidator,
     Field,
     StringConstraints,
-    field_validator,
 )
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+NormalizedEmail = Annotated[EmailStr, AfterValidator(lambda value: value.lower())]
 
 
 class UsersCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: EmailStr
+    email: NormalizedEmail
     first_name: Name
     last_name: Name
     password: str = Field(min_length=12, max_length=128)
-
-    @field_validator("email")
-    @classmethod
-    def normalize_email(cls, value: EmailStr) -> str:
-        return str(value).lower()
-
 
 class UsersRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -42,24 +37,18 @@ class UsersRead(BaseModel):
 
 
 class VerificationCodeCreate(BaseModel):
-    email: EmailStr
+    email: NormalizedEmail
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
 class VerificationEmailRequest(BaseModel):
-    email: EmailStr
+    email: NormalizedEmail
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: NormalizedEmail
     password: str = Field(min_length=1, max_length=128)
     device_name: str | None = Field(default=None, max_length=100)
-
-    @field_validator("email")
-    @classmethod
-    def normalize_email(cls, value: EmailStr) -> str:
-        return str(value).lower()
-
 
 class TokenResponse(BaseModel):
     access_token: str

@@ -11,7 +11,12 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.responses import Response
 
 from app.api.v1 import auth
-from app.schemas.user import LoginRequest, VerificationCodeCreate
+from app.schemas.user import (
+    LoginRequest,
+    UsersCreate,
+    VerificationCodeCreate,
+    VerificationEmailRequest,
+)
 from app.services import login_rate_limiter, verification_service
 from app.services.mail_service import MailDeliveryError
 
@@ -319,6 +324,21 @@ def test_verification_code_requires_six_ascii_digits():
     for code in ("12345", "1234567", "12a456", "１２３４５６"):
         with pytest.raises(ValidationError):
             VerificationCodeCreate(email="customer@example.com", code=code)
+
+
+def test_email_is_normalized_by_every_request_schema():
+    email = "CUSTOMER@EXAMPLE.COM"
+    expected = "customer@example.com"
+
+    assert UsersCreate(
+        email=email,
+        first_name="Test",
+        last_name="Customer",
+        password="correct horse battery staple",
+    ).email == expected
+    assert LoginRequest(email=email, password="password").email == expected
+    assert VerificationCodeCreate(email=email, code="123456").email == expected
+    assert VerificationEmailRequest(email=email).email == expected
 
 
 @pytest.mark.asyncio

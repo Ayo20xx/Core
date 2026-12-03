@@ -15,11 +15,8 @@ class AuthService:
         self.repository = repository or AuthRepository()
 
     async def register(self, session: AsyncSession, body: UsersCreate) -> User:
- 
-        email = body.email.strip().lower()
-
         # 2. Check if email already exists
-        if await self.repository.exists(session, email=email):
+        if await self.repository.exists(session, email=body.email):
             raise EmailException("This email is already registered.")
 
         # 3. Hash password
@@ -27,7 +24,7 @@ class AuthService:
 
         # 4. Build User model
         user = User(
-            email=email,
+            email=body.email,
             password_hash=password_hash,
             first_name=body.first_name,
             last_name=body.last_name,
