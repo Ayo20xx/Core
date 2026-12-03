@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import mail_service
+from app.services.mail_service import MailDeliveryError
 
 
 class FakeSMTP:
@@ -51,6 +52,38 @@ async def test_verification_email_uses_supported_tls_context(monkeypatch):
     html_body = smtp.sent_message.get_body(preferencelist=("html",)).get_content()
     assert "012345" in html_body
     assert "{code}" not in html_body
+
+
+@pytest.mark.asyncio
+async def test_mail_service_wraps_smtp_errors(monkeypatch):
+    monkeypatch.setattr(
+        mail_service,
+        "smtp_setting",
+        SimpleNamespace(
+            smtp_host="smtp.example.test",
+            smtp_port=587,
+            smtp_user="sender@example.test",
+            smtp_password="test-password",
+        ),
+    )
+
+    class FailingSMTP(FakeSMTP):
+        async def send_message(self, _message):
+            raise OSError("SMTP unavailable")
+
+    monkeypatch.setattr(
+        mail_service.aiosmtplib,
+        "SMTP",
+        lambda **kwargs: _smtp_instance(FailingSMTP(), kwargs),
+    )
+
+    with pytest.raises(MailDeliveryError) as error:
+        await mail_service.MailService().send_verification_code(
+            "customer@example.test",
+            "012345",
+        )
+
+    assert isinstance(error.value.__cause__, OSError)
 
 
 def _smtp_instance(smtp, kwargs):

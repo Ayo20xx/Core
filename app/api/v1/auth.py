@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 
 from argon2.exceptions import VerifyMismatchError
@@ -44,6 +45,7 @@ from app.services.verification_service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 REFRESH_COOKIE_NAME = "core_refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
@@ -85,16 +87,12 @@ async def register(
 
     try:
         await VerificationService(redis).send_code(user.email)
-    except VerificationUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Verification is temporarily unavailable. Please request a new code.",
-        ) from exc
-    except VerificationEmailUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Account created, but the verification email could not be sent. Check SMTP settings and request a new code.",
-        ) from exc
+    except (VerificationUnavailable, VerificationEmailUnavailable):
+        logger.warning(
+            "Could not issue or send a verification code after registration; "
+            "the user can request another code.",
+            exc_info=True,
+        )
 
     return UsersRead.model_validate(user)
 
@@ -208,7 +206,6 @@ async def login(
     try:
         await rate_limiter.reset(str(body.email), client_ip)
     except LoginRateLimitUnavailable as exc:
-
         raise HTTPException(
             status_code=503,
             detail="Login is temporarily unavailable",

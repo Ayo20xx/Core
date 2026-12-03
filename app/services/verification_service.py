@@ -3,7 +3,6 @@ import hmac
 import secrets
 from datetime import UTC, datetime
 
-import aiosmtplib
 from redis.asyncio import Redis as RedisClient
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import auth_setting
 from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
-from app.services.mail_service import MailService
+from app.services.mail_service import MailDeliveryError, MailService
 
 CODE_TTL_SECONDS = 900
 MAX_VERIFICATION_ATTEMPTS = 5
@@ -80,7 +79,7 @@ class VerificationService:
 
         try:
             await self.mail_service.send_verification_code(email, code)
-        except (ValueError, aiosmtplib.SMTPException, OSError) as exc:
+        except MailDeliveryError as exc:
             try:
                 await self.redis.delete(key)
             except RedisError as redis_exc:

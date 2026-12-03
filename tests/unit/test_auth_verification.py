@@ -13,6 +13,7 @@ from starlette.responses import Response
 from app.api.v1 import auth
 from app.schemas.user import LoginRequest, VerificationCodeCreate
 from app.services import login_rate_limiter, verification_service
+from app.services.mail_service import MailDeliveryError
 
 
 class FakeRedis:
@@ -96,7 +97,7 @@ class FakeMail:
 
     async def send_verification_code(self, _email: str, code: str):
         if self.fail:
-            raise ValueError("SMTP unavailable")
+            raise MailDeliveryError("Unable to deliver verification email")
         self.codes.append(code)
 
 
@@ -286,16 +287,17 @@ async def test_concurrent_verification_only_succeeds_once(verification_setup):
 
 
 @pytest.mark.asyncio
-async def test_smtp_failure_keeps_account_but_does_not_leave_code(monkeypatch, verification_setup):
+async def test_smtp_failure_does_not_fail_registration(monkeypatch, verification_setup):
     redis, session, user = verification_setup
     FakeMail.fail = True
     monkeypatch.setattr(auth, "AuthService", lambda: SimpleNamespace(
         register=_return_user(user)
     ))
 
-    with pytest.raises(HTTPException) as error:
-        await auth.register(session, SimpleNamespace(email=user.email), redis)
-    assert error.value.status_code == 503
+    result = await auth.register(session, SimpleNamespace(email=user.email), redis)
+
+    assert result.email == user.email
+    assert result.email_verified_at is None
     assert await redis.get(f"verification:code:{user.email}") is None
 
 
