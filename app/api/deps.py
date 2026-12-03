@@ -8,12 +8,17 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_session
+from app.core.config import RedisSettings
 from app.core.tokens import decode_access_token
+from app.db.session import get_session
 from app.models.auth_session import UserSession
 from app.models.user import User
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+redis_setting = RedisSettings()
+redis_client = redis_setting.redis_client()
+
 bearer_scheme = HTTPBearer(auto_error=False)
 
 

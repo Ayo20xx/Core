@@ -8,6 +8,10 @@ class DatabaseSetting(BaseSettings):
     ENVIRONMENT: str
     DATABASE_URL: str
 
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() in {"production", "prod"}
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

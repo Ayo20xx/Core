@@ -54,17 +54,3 @@ FastAPI + PostgreSQL + SQLAlchemy banking core. `docs/requirements.md` is the au
 | 14 | ⏳ | V1 delivery polish remains. |
 
 The current auth implementation uses short-lived JWT access tokens and rotating opaque refresh tokens. Check the existing models, migrations, services, and tests before changing this design.
-
-▣  Build · Nemotron 3.5 Lightning Free · 2m 42s
-hm let me take my time to decide 
-+ Thought: 1.7s
-No rush at all — your project, your pace. 
-Where you are right now (as of today):
-- ✅ Steps 1–5 done (model, migration, schemas, basic plumbing).  
-- ⏳ Steps 6–14 pending; you can tackle them whenever you’re ready.  
-- Docker daemon is stopped — start it with docker compose up -d db whenever you restart work.  
-- app/api/deps.py (SessionDep alias) and argon2-cffi are installed; the rest of the service/repository/endpoint is yours to implement whenever you say.
-
-Whenever you’re ready, the roadmap, the “write by hand / delegate” checklist, and the interview‑question bank are all still here. Just message me or run .venv/bin/python -m pytest whenever you want to continue.
-
-Good luck, and feel free to ping me whenever you’re ready to move forward.

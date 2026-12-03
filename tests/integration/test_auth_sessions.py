@@ -4,7 +4,6 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.v1.auth import redis_client
 from app.core.security import hash_password
 from app.db.session import SessionLocal, engine, get_session
 from app.main import app
@@ -17,7 +16,6 @@ REFRESH_COOKIE_NAME = "core_refresh_token"
 @pytest.mark.asyncio
 async def test_login_rotates_refresh_token_and_detects_reuse():
     await engine.dispose()
-    await redis_client.aclose()
     email = f"{uuid4().hex}@example.com"
     password = "correct horse battery staple"
     async with SessionLocal() as db:
@@ -104,13 +102,11 @@ async def test_login_rotates_refresh_token_and_detects_reuse():
                 await db.delete(user)
                 await db.commit()
         await engine.dispose()
-        await redis_client.aclose()
 
 
 @pytest.mark.asyncio
 async def test_device_sessions_can_be_listed_and_revoked_independently():
     await engine.dispose()
-    await redis_client.aclose()
     email = f"{uuid4().hex}@example.com"
     password = "correct horse battery staple"
     async with SessionLocal() as db:
@@ -198,13 +194,11 @@ async def test_device_sessions_can_be_listed_and_revoked_independently():
                 await db.delete(user)
                 await db.commit()
         await engine.dispose()
-        await redis_client.aclose()
 
 
 @pytest.mark.asyncio
 async def test_login_rejects_unverified_user():
     await engine.dispose()
-    await redis_client.aclose()
     email = f"{uuid4().hex}@example.com"
     password = "correct horse battery staple"
     async with SessionLocal() as db:
@@ -244,4 +238,3 @@ async def test_login_rejects_unverified_user():
                 await db.delete(user)
                 await db.commit()
         await engine.dispose()
-        await redis_client.aclose()

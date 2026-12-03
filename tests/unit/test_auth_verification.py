@@ -113,7 +113,6 @@ def verification_setup(monkeypatch):
     user = make_user()
     FakeMail.codes = []
     FakeMail.fail = False
-    monkeypatch.setattr(auth, "redis_client", redis)
     monkeypatch.setattr(auth, "MailService", FakeMail)
     monkeypatch.setattr(auth, "AuthRepository", lambda: FakeRepository(user))
     return redis, session, user
@@ -126,7 +125,7 @@ async def test_register_and_verify_successfully(monkeypatch, verification_setup)
         register=_return_user(user)
     ))
 
-    result = await auth.register(session, SimpleNamespace(email=user.email))
+    result = await auth.register(session, SimpleNamespace(email=user.email), redis)
 
     assert result.email == user.email
     assert len(FakeMail.codes) == 1
@@ -138,6 +137,7 @@ async def test_register_and_verify_successfully(monkeypatch, verification_setup)
     verified = await auth.verify_code(
         session,
         VerificationCodeCreate(email=user.email, code=code),
+        redis,
     )
     assert verified.email_verified_at is not None
     assert session.commits == 1
@@ -162,6 +162,7 @@ async def test_expired_code_is_rejected(verification_setup):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code="123456"),
+            redis,
         )
     assert error.value.status_code == 400
 
@@ -180,6 +181,7 @@ async def test_wrong_code_locks_after_five_attempts(verification_setup):
             await auth.verify_code(
                 session,
                 VerificationCodeCreate(email=user.email, code="000000"),
+                redis,
             )
         assert error.value.status_code == 400
 
@@ -187,6 +189,7 @@ async def test_wrong_code_locks_after_five_attempts(verification_setup):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code="000000"),
+            redis,
         )
     assert error.value.status_code == 429
     assert await redis.get(f"verification:code:{user.email}") is None
@@ -203,9 +206,9 @@ async def test_used_code_cannot_be_replayed(verification_setup):
     )
     payload = VerificationCodeCreate(email=user.email, code=code)
 
-    await auth.verify_code(session, payload)
+    await auth.verify_code(session, payload, redis)
     with pytest.raises(HTTPException) as error:
-        await auth.verify_code(session, payload)
+        await auth.verify_code(session, payload, redis)
     assert error.value.status_code == 400
 
 
@@ -222,6 +225,7 @@ async def test_resend_invalidates_previous_code(verification_setup):
     result = await auth.resend_verification_code(
         session,
         SimpleNamespace(email=user.email),
+        redis,
     )
 
     assert result["detail"] == "Verification email sent"
@@ -231,10 +235,12 @@ async def test_resend_invalidates_previous_code(verification_setup):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code=old_code),
+            redis,
         )
     await auth.verify_code(
         session,
         VerificationCodeCreate(email=user.email, code=new_code),
+        redis,
     )
 
 
@@ -250,8 +256,8 @@ async def test_concurrent_verification_only_succeeds_once(verification_setup):
     payload = VerificationCodeCreate(email=user.email, code=code)
 
     outcomes = await asyncio.gather(
-        auth.verify_code(session, payload),
-        auth.verify_code(session, payload),
+        auth.verify_code(session, payload, redis),
+        auth.verify_code(session, payload, redis),
         return_exceptions=True,
     )
     assert sum(not isinstance(outcome, Exception) for outcome in outcomes) == 1
@@ -267,7 +273,7 @@ async def test_smtp_failure_keeps_account_but_does_not_leave_code(monkeypatch, v
     ))
 
     with pytest.raises(HTTPException) as error:
-        await auth.register(session, SimpleNamespace(email=user.email))
+        await auth.register(session, SimpleNamespace(email=user.email), redis)
     assert error.value.status_code == 503
     assert await redis.get(f"verification:code:{user.email}") is None
 
@@ -281,6 +287,7 @@ async def test_redis_outage_returns_service_unavailable(verification_setup):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code="123456"),
+            redis,
         )
     assert error.value.status_code == 503
 
@@ -310,9 +317,9 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
 
     for _ in range(auth.LOGIN_EMAIL_FAILURE_LIMIT):
         with pytest.raises(HTTPException) as error:
-            await auth.login(session, body, request, Response())
+            await auth.login(session, body, request, Response(), _redis)
         assert error.value.status_code == 401
 
     with pytest.raises(HTTPException) as error:
-        await auth.login(session, body, request, Response())
+        await auth.login(session, body, request, Response(), _redis)
     assert error.value.status_code == 429

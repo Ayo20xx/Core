@@ -7,11 +7,13 @@ import aiosmtplib
 from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from redis.asyncio import Redis as RedisClient
 from redis.exceptions import RedisError
 
 from app.api.deps import CurrentAuthDep, SessionDep
-from app.core.config import RedisSettings, auth_setting, setting
+from app.core.config import auth_setting, setting
 from app.core.exceptions import EmailException
+from app.core.redis import RedisDep
 from app.core.security import hash_password, verify_password_hash
 from app.core.tokens import create_access_token
 from app.repositories.auth_repository import AuthRepository
@@ -31,9 +33,6 @@ from app.services.session_service import (
     RefreshTokenReuseDetected,
     SessionService,
 )
-
-redis_setting = RedisSettings()
-redis_client = redis_setting.redis_client()
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -78,10 +77,11 @@ def _login_failure_keys(email: str, client_ip: str | None) -> tuple[tuple[str, i
 
 
 async def _check_login_failure_limits(
+    redis: RedisClient,
     keys: tuple[tuple[str, int], ...],
 ) -> None:
     for key, limit in keys:
-        failures = int(await redis_client.get(key) or 0)
+        failures = int(await redis.get(key) or 0)
         if failures >= limit:
             raise HTTPException(
                 status_code=429,
@@ -89,17 +89,20 @@ async def _check_login_failure_limits(
             )
 
 
-async def _record_failed_login(keys: tuple[tuple[str, int], ...]) -> None:
+async def _record_failed_login(
+    redis: RedisClient,
+    keys: tuple[tuple[str, int], ...],
+) -> None:
     for key, _limit in keys:
-        failures = await redis_client.incr(key)
+        failures = await redis.incr(key)
         if failures == 1:
-            await redis_client.expire(key, LOGIN_FAILURE_WINDOW_SECONDS)
+            await redis.expire(key, LOGIN_FAILURE_WINDOW_SECONDS)
 
 
-async def _send_verification_code(email: str) -> None:
+async def _send_verification_code(redis: RedisClient, email: str) -> None:
     code = f"{secrets.randbelow(1_000_000):06d}"
     key = f"verification:code:{email}"
-    await redis_client.setex(
+    await redis.setex(
         key,
         CODE_TTL_SECONDS,
         hash_password(code),
@@ -107,12 +110,16 @@ async def _send_verification_code(email: str) -> None:
     try:
         await MailService().send_verification_code(email, code)
     except (ValueError, aiosmtplib.SMTPException, OSError):
-        await redis_client.delete(key)
+        await redis.delete(key)
         raise
 
 
 @router.post("/register", response_model=UsersRead, status_code=201)
-async def register(session: SessionDep, body: UsersCreate) -> UsersRead:
+async def register(
+    session: SessionDep,
+    body: UsersCreate,
+    redis: RedisDep,
+) -> UsersRead:
     service = AuthService()
     try:
         user = await service.register(session, body)
@@ -120,7 +127,7 @@ async def register(session: SessionDep, body: UsersCreate) -> UsersRead:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     try:
-        await _send_verification_code(user.email)
+        await _send_verification_code(redis, user.email)
     except RedisError as exc:
         raise HTTPException(
             status_code=503,
@@ -136,35 +143,39 @@ async def register(session: SessionDep, body: UsersCreate) -> UsersRead:
 
 
 @router.post("/verify", response_model=UsersRead)
-async def verify_code(session: SessionDep, body: VerificationCodeCreate) -> UsersRead:
+async def verify_code(
+    session: SessionDep,
+    body: VerificationCodeCreate,
+    redis: RedisDep,
+) -> UsersRead:
     email = str(body.email).strip().lower()
     key = f"verification:code:{email}"
     attempts_key = f"verification:attempts:{email}"
 
     try:
-        code_hash = await redis_client.get(key)
+        code_hash = await redis.get(key)
         if code_hash is None:
             raise HTTPException(status_code=400, detail="Code expired or not found")
 
-        attempts = int(await redis_client.get(attempts_key) or 0)
+        attempts = int(await redis.get(attempts_key) or 0)
         if attempts >= MAX_VERIFICATION_ATTEMPTS:
-            await redis_client.delete(key)
+            await redis.delete(key)
             raise HTTPException(status_code=429, detail="Too many verification attempts")
 
         try:
             verify_password_hash(body.code, code_hash)
         except VerifyMismatchError:
-            attempts = await redis_client.incr(attempts_key)
-            await redis_client.expire(attempts_key, CODE_TTL_SECONDS)
+            attempts = await redis.incr(attempts_key)
+            await redis.expire(attempts_key, CODE_TTL_SECONDS)
             if attempts >= MAX_VERIFICATION_ATTEMPTS:
-                await redis_client.delete(key)
+                await redis.delete(key)
                 raise HTTPException(status_code=429, detail="Too many verification attempts")
             raise HTTPException(status_code=400, detail="Invalid code")
 
-        consumed_hash = await redis_client.getdel(key)
+        consumed_hash = await redis.getdel(key)
         if consumed_hash != code_hash:
             raise HTTPException(status_code=400, detail="Code expired or already used")
-        await redis_client.delete(attempts_key)
+        await redis.delete(attempts_key)
     except RedisError as exc:
         raise HTTPException(
             status_code=503,
@@ -189,6 +200,7 @@ async def verify_code(session: SessionDep, body: VerificationCodeCreate) -> User
 async def resend_verification_code(
     session: SessionDep,
     body: VerificationEmailRequest,
+    redis: RedisDep,
 ) -> dict[str, str]:
     email = str(body.email).strip().lower()
     user = await AuthRepository().get_by_email(session, email=email)
@@ -198,11 +210,11 @@ async def resend_verification_code(
         raise HTTPException(status_code=409, detail="Email is already verified")
 
     try:
-        await redis_client.delete(
+        await redis.delete(
             f"verification:code:{email}",
             f"verification:attempts:{email}",
         )
-        await _send_verification_code(email)
+        await _send_verification_code(redis, email)
     except RedisError as exc:
         raise HTTPException(
             status_code=503,
@@ -223,13 +235,14 @@ async def login(
     body: LoginRequest,
     request: Request,
     response: Response,
+    redis: RedisDep,
 ) -> TokenResponse:
     failure_keys = _login_failure_keys(
         str(body.email),
         request.client.host if request.client else None,
     )
     try:
-        await _check_login_failure_limits(failure_keys)
+        await _check_login_failure_limits(redis, failure_keys)
     except RedisError as exc:
         raise HTTPException(
             status_code=503,
@@ -239,7 +252,7 @@ async def login(
     user = await AuthRepository().get_by_email(db, email=str(body.email))
     if user is None:
         try:
-            await _record_failed_login(failure_keys)
+            await _record_failed_login(redis, failure_keys)
         except RedisError as exc:
             raise HTTPException(
                 status_code=503,
@@ -251,7 +264,7 @@ async def login(
         verify_password_hash(body.password, user.password_hash)
     except VerifyMismatchError as exc:
         try:
-            await _record_failed_login(failure_keys)
+            await _record_failed_login(redis, failure_keys)
         except RedisError as redis_exc:
             raise HTTPException(
                 status_code=503,
@@ -265,7 +278,7 @@ async def login(
         raise HTTPException(status_code=403, detail="This account is inactive")
 
     try:
-        await redis_client.delete(*(key for key, _limit in failure_keys))
+        await redis.delete(*(key for key, _limit in failure_keys))
     except RedisError as exc:
         raise HTTPException(
             status_code=503,
