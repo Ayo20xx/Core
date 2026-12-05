@@ -41,6 +41,7 @@ class AuthRepository:
             return None
 
         user.email_verified_at = datetime.now(UTC)
-        user.is_active = True
         session.add(user)
         return user
+
+    

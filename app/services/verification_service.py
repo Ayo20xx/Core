@@ -95,7 +95,8 @@ class VerificationService:
             if code_hash is None:
                 raise VerificationCodeNotFound
 
-            attempts = int(await self.redis.get(attempts_key) or 0)
+            attempts = await self.redis.incr(attempts_key)
+            await self.redis.expire(attempts_key, CODE_TTL_SECONDS, nx=True)  
             if attempts >= MAX_VERIFICATION_ATTEMPTS:
                 await self.redis.delete(key)
                 raise VerificationAttemptsExceeded

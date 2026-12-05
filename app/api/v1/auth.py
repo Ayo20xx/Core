@@ -109,16 +109,13 @@ async def verify_code(
             body.email,
             body.code,
         )
-    except VerificationCodeNotFound as exc:
-        raise HTTPException(status_code=400, detail="Code expired or not found") from exc
-    except VerificationCodeAlreadyUsed as exc:
-        raise HTTPException(status_code=400, detail="Code expired or already used") from exc
-    except VerificationCodeInvalid as exc:
-        raise HTTPException(status_code=400, detail="Invalid code") from exc
+    except (VerificationCodeNotFound,
+            VerificationCodeAlreadyUsed,
+            VerificationCodeInvalid,
+            VerificationUserNotFound) as exc:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code") from exc
     except VerificationAttemptsExceeded as exc:
         raise HTTPException(status_code=429, detail="Too many verification attempts") from exc
-    except VerificationUserNotFound as exc:
-        raise HTTPException(status_code=404, detail="User not found") from exc
     except VerificationUnavailable as exc:
         raise HTTPException(
             status_code=503,
@@ -137,7 +134,7 @@ async def resend_verification_code(
     try:
         await VerificationService(redis).resend(session, body.email)
     except VerificationUserNotFound as exc:
-        raise HTTPException(status_code=404, detail="User not found") from exc
+        raise HTTPException(status_code=202, detail="If an account exists for this email, a new verification code has been sent.") from exc
     except EmailAlreadyVerified as exc:
         raise HTTPException(status_code=409, detail="Email is already verified") from exc
     except VerificationUnavailable as exc:

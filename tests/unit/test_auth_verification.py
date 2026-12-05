@@ -92,7 +92,6 @@ class FakeRepository:
         user = await self.get_by_email(_session, email)
         if user is not None:
             user.email_verified_at = datetime.now(UTC)
-            user.is_active = True
         return user
 
 
