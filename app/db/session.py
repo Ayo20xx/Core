@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from redis.asyncio import Redis as RedisClient
 
 from app.core.config import setting
 
@@ -11,6 +12,8 @@ engine = create_async_engine(
     echo=False,
 
 )
+
+redis_client = RedisClient.from_url(setting.redis_url, decode_responses=True)
 
 SessionLocal= async_sessionmaker(
     bind= engine,
