@@ -1,0 +1,234 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Cookie, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+
+from app.api.deps import CurrentAuthDep, SessionDep
+from app.core.config import setting
+from app.core.redis import RedisDep
+from app.exceptions.auth import (
+    EmailException,
+    InvalidCredentials,
+    InvalidRefreshToken,
+    LoginAttemptsExceeded,
+    LoginEmailNotVerified,
+    LoginRateLimitUnavailable,
+)
+from app.exceptions.verification import (
+    EmailAlreadyVerified,
+    VerificationUserNotFound,
+)
+from app.schemas.auth import (
+    LoginRequest,
+    TokenResponse,
+    UserSessionRead,
+    VerificationCodeCreate,
+    VerificationEmailRequest,
+)
+from app.schemas.user import UsersCreate, UsersRead
+from app.services.auth_service import AuthService
+from app.services.session_service import SessionService
+from app.services.verification_service import VerificationService
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+REFRESH_COOKIE_NAME = "core_refresh_token"
+REFRESH_COOKIE_PATH = "/api/v1/auth"
+
+
+def _set_refresh_cookie(response: Response, raw_token: str) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=raw_token,
+        httponly=True,
+        secure=setting.is_production,
+        samesite="lax",
+        path=REFRESH_COOKIE_PATH,
+        max_age=setting.refresh_token_ttl_days * 24 * 60 * 60,
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        httponly=True,
+        secure=setting.is_production,
+        samesite="lax",
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+@router.post("/register", response_model=UsersRead, status_code=201)
+async def register(
+    session: SessionDep,
+    body: UsersCreate,
+    redis: RedisDep,
+) -> UsersRead:
+    service = AuthService()
+    try:
+        user = await service.register(session, body)
+    except EmailException as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    await VerificationService(redis).send_registration_code(user.email)
+
+    return UsersRead.model_validate(user)
+
+
+@router.post("/verify", response_model=UsersRead)
+async def verify_code(
+    session: SessionDep,
+    body: VerificationCodeCreate,
+    redis: RedisDep,
+) -> UsersRead:
+    user = await VerificationService(redis).verify(
+        session,
+        body.email,
+        body.code,
+    )
+
+    return UsersRead.model_validate(user)
+
+
+@router.post("/verify/resend", status_code=202)
+async def resend_verification_code(
+    session: SessionDep,
+    body: VerificationEmailRequest,
+    redis: RedisDep,
+) -> dict[str, str]:
+    try:
+        await VerificationService(redis).resend(session, body.email)
+    except (VerificationUserNotFound, EmailAlreadyVerified):
+        # Intentionally silent to prevent account enumeration.
+        pass
+
+    return {
+        "detail": (
+            "If an account exists for this email, a new verification code "
+            "has been sent."
+        )
+    }
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(
+    db: SessionDep,
+    body: LoginRequest,
+    request: Request,
+    response: Response,
+    redis: RedisDep,
+) -> TokenResponse:
+    client_ip = request.client.host if request.client else None
+    try:
+        user = await AuthService(redis=redis).authenticate(
+            db,
+            body.email,
+            body.password,
+            client_ip,
+        )
+    except InvalidCredentials as exc:
+        raise HTTPException(status_code=401, detail="Invalid email or password") from exc
+    except LoginEmailNotVerified as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Verify your email before logging in",
+        ) from exc
+    except LoginAttemptsExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts. Try again later.",
+        ) from exc
+    except LoginRateLimitUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Login is temporarily unavailable",
+        ) from exc
+
+    user_agent = request.headers.get("user-agent")
+    credentials = await SessionService().create_session(
+        db,
+        user,
+        body.device_name,
+        user_agent,
+    )
+    _set_refresh_cookie(response, credentials.refresh_token)
+
+    return TokenResponse(
+        access_token=credentials.access_token,
+        expires_in=setting.access_token_ttl_minutes * 60,
+    )
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh_access_token(
+    db: SessionDep,
+    response: Response,
+    refresh_token: str | None = Cookie(default=None, alias=REFRESH_COOKIE_NAME),
+) -> TokenResponse | JSONResponse:
+    if refresh_token is None:
+        raise HTTPException(status_code=401, detail="Refresh token is missing")
+
+    try:
+        credentials = await SessionService().rotate_refresh_token(db, refresh_token)
+    except InvalidRefreshToken as exc:
+        error_response = JSONResponse(
+            status_code=401,
+            content={"detail": str(exc)},
+        )
+        _clear_refresh_cookie(error_response)
+        return error_response
+
+    _set_refresh_cookie(response, credentials.refresh_token)
+    return TokenResponse(
+        access_token=credentials.access_token,
+        expires_in=setting.access_token_ttl_minutes * 60,
+    )
+
+
+@router.post("/logout", status_code=204)
+async def logout(
+    db: SessionDep,
+    current: CurrentAuthDep,
+    response: Response,
+) -> Response:
+    await SessionService().revoke_session(
+        db,
+        current.session.id,
+        current.user.id,
+    )
+    _clear_refresh_cookie(response)
+    return response
+
+
+@router.get("/sessions", response_model=list[UserSessionRead])
+async def list_user_sessions(
+    db: SessionDep,
+    current: CurrentAuthDep,
+) -> list[UserSessionRead]:
+    sessions = await SessionService().list_sessions(db, current.user.id)
+    return [
+        UserSessionRead.model_validate(item).model_copy(
+            update={"is_current": item.id == current.session.id}
+        )
+        for item in sessions
+    ]
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def revoke_user_session(
+    session_id: UUID,
+    db: SessionDep,
+    current: CurrentAuthDep,
+    response: Response,
+) -> Response:
+    revoked = await SessionService().revoke_session(
+        db,
+        session_id,
+        current.user.id,
+    )
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session_id == current.session.id:
+        _clear_refresh_cookie(response)
+    response.status_code = 204
+    return response
