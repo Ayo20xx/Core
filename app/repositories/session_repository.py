@@ -15,6 +15,8 @@ class SessionRepository:
         session_row: UserSession,
         token_row: RefreshToken,
     ) -> None:
+        if session_row.user_agent is not None:
+            session_row.user_agent = session_row.user_agent[:512]
         session.add(session_row)
         await session.flush()
         session.add(token_row)

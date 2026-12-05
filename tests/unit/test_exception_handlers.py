@@ -9,6 +9,7 @@ from redis.exceptions import RedisError
 from app.api.deps import get_session
 from app.api.v1 import auth
 from app.core.redis import get_redis
+from app.exceptions.auth import LoginAccountInactive
 from app.exceptions.base import AppError
 from app.exceptions.handlers import ERROR_MAP, _resolve, register_exception_handlers
 from app.exceptions.verification import (
@@ -24,6 +25,7 @@ from app.exceptions.verification import (
 )
 
 MAPPED_ERRORS = (
+    (LoginAccountInactive, 403, "This account is inactive"),
     (VerificationCodeNotFound, 400, "Code expired or not found"),
     (VerificationCodeInvalid, 400, "Invalid verification code"),
     (VerificationCodeAlreadyUsed, 400, "Code expired or not found"),

@@ -11,7 +11,8 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.responses import Response
 
 from app.api.v1 import auth
-from app.exceptions.auth import InvalidCredentials
+from app.exceptions.auth import InvalidCredentials, LoginAccountInactive
+from app.exceptions.base import AppError
 from app.exceptions.verification import (
     VerificationAttemptsExceeded,
     VerificationCodeInvalid,
@@ -346,6 +347,31 @@ def test_email_is_normalized_by_every_request_schema():
     assert VerificationEmailRequest(email=email).email == expected
 
 
+def test_login_device_name_is_normalized_and_limited():
+    assert (
+        LoginRequest(
+            email="customer@example.com",
+            password="password",
+            device_name="  laptop  ",
+        ).device_name
+        == "laptop"
+    )
+    assert (
+        LoginRequest(
+            email="customer@example.com",
+            password="password",
+            device_name="   ",
+        ).device_name
+        is None
+    )
+    with pytest.raises(ValidationError):
+        LoginRequest(
+            email="customer@example.com",
+            password="password",
+            device_name="x" * 101,
+        )
+
+
 @pytest.mark.asyncio
 async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setup):
     _redis, session, user = verification_setup
@@ -444,14 +470,24 @@ async def test_login_maps_account_state_errors(
         headers={"user-agent": "test"},
     )
 
-    with pytest.raises(HTTPException) as error:
-        await auth.login(
-            session,
-            LoginRequest(email=user.email, password="correct-password"),
-            request,
-            Response(),
-            redis,
-        )
-
-    assert error.value.status_code == 403
-    assert error.value.detail == expected_detail
+    if active:
+        with pytest.raises(HTTPException) as error:
+            await auth.login(
+                session,
+                LoginRequest(email=user.email, password="correct-password"),
+                request,
+                Response(),
+                redis,
+            )
+        assert error.value.status_code == 403
+        assert error.value.detail == expected_detail
+    else:
+        with pytest.raises(LoginAccountInactive) as error:
+            await auth.login(
+                session,
+                LoginRequest(email=user.email, password="correct-password"),
+                request,
+                Response(),
+                redis,
+            )
+        assert isinstance(error.value, AppError)

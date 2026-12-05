@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
 from app.exceptions.base import AppError
+from app.exceptions.auth import LoginAccountInactive
 from app.exceptions.verification import (
     EmailAlreadyVerified,
     VerificationAttemptsExceeded,
@@ -19,6 +20,7 @@ from app.exceptions.verification import (
 logger = logging.getLogger(__name__)
 
 ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
+    LoginAccountInactive: (403, "This account is inactive"),
     VerificationCodeNotFound: (400, "Code expired or not found"),
     VerificationCodeInvalid: (400, "Invalid verification code"),
     VerificationCodeAlreadyUsed: (400, "Code expired or not found"),

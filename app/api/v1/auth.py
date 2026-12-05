@@ -7,16 +7,13 @@ from fastapi.responses import JSONResponse
 from app.api.deps import CurrentAuthDep, SessionDep
 from app.core.config import auth_setting, setting
 from app.core.redis import RedisDep
-from app.core.tokens import create_access_token
 from app.exceptions.auth import (
     EmailException,
     InvalidCredentials,
     InvalidRefreshToken,
-    LoginAccountInactive,
     LoginAttemptsExceeded,
     LoginEmailNotVerified,
     LoginRateLimitUnavailable,
-    RefreshTokenReuseDetected,
 )
 from app.exceptions.verification import (
     EmailAlreadyVerified,
@@ -147,8 +144,6 @@ async def login(
             status_code=403,
             detail="Verify your email before logging in",
         ) from exc
-    except LoginAccountInactive as exc:
-        raise HTTPException(status_code=403, detail="This account is inactive") from exc
     except LoginAttemptsExceeded as exc:
         raise HTTPException(
             status_code=429,
@@ -164,13 +159,13 @@ async def login(
     credentials = await SessionService().create_session(
         db,
         user,
-        body.device_name.strip() or None if body.device_name else None,
-        user_agent[:512] if user_agent else None,
+        body.device_name,
+        user_agent,
     )
     _set_refresh_cookie(response, credentials.refresh_token)
 
     return TokenResponse(
-        access_token=create_access_token(user.id, credentials.session.id),
+        access_token=credentials.access_token,
         expires_in=auth_setting.access_token_ttl_minutes * 60,
     )
 
@@ -186,28 +181,17 @@ async def refresh_access_token(
 
     try:
         credentials = await SessionService().rotate_refresh_token(db, refresh_token)
-    except RefreshTokenReuseDetected:
+    except InvalidRefreshToken as exc:
         error_response = JSONResponse(
             status_code=401,
-            content={"detail": "Refresh token reuse detected; this session was revoked"},
-        )
-        _clear_refresh_cookie(error_response)
-        return error_response
-    except InvalidRefreshToken:
-        error_response = JSONResponse(
-            status_code=401,
-            content={"detail": "Refresh tok\
-                     en is invalid or expired"},
+            content={"detail": str(exc)},
         )
         _clear_refresh_cookie(error_response)
         return error_response
 
     _set_refresh_cookie(response, credentials.refresh_token)
     return TokenResponse(
-        access_token=create_access_token(
-            credentials.session.user_id,
-            credentials.session.id,
-        ),
+        access_token=credentials.access_token,
         expires_in=auth_setting.access_token_ttl_minutes * 60,
     )
 

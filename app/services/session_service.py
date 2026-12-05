@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import auth_setting
+from app.core.tokens import create_access_token
 from app.exceptions.auth import InvalidRefreshToken, RefreshTokenReuseDetected
 from app.models.auth_session import RefreshToken, UserSession
 from app.models.user import User
@@ -17,6 +18,7 @@ from app.repositories.session_repository import SessionRepository
 class SessionCredentials:
     session: UserSession
     refresh_token: str
+    access_token: str
 
 
 def hash_refresh_token(token: str) -> str:
@@ -55,7 +57,11 @@ class SessionService:
         )
         await self.repository.add_session(db, session_row, token_row)
         await db.commit()
-        return SessionCredentials(session=session_row, refresh_token=raw_token)
+        return SessionCredentials(
+            session=session_row,
+            refresh_token=raw_token,
+            access_token=create_access_token(user.id, session_row.id),
+        )
 
     async def rotate_refresh_token(
         self,
@@ -117,7 +123,14 @@ class SessionService:
         )
         await db.commit()
 
-        return SessionCredentials(session=session_row, refresh_token=new_raw_token)
+        return SessionCredentials(
+            session=session_row,
+            refresh_token=new_raw_token,
+            access_token=create_access_token(
+                session_row.user_id,
+                session_row.id,
+            ),
+        )
 
     async def list_sessions(
         self,

@@ -8,6 +8,7 @@ from pydantic import (
     EmailStr,
     AfterValidator,
     Field,
+    field_validator,
     StringConstraints,
 )
 
@@ -48,7 +49,17 @@ class VerificationEmailRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: NormalizedEmail
     password: str = Field(min_length=1, max_length=128)
-    device_name: str | None = Field(default=None, max_length=100)
+    device_name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=100),
+    ] | None = None
+
+    @field_validator("device_name", mode="before")
+    @classmethod
+    def empty_device_name_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 class TokenResponse(BaseModel):
     access_token: str

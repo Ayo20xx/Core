@@ -1,13 +1,18 @@
+from app.exceptions.base import AppError
+
+
 class EmailException(Exception):
     pass
 
 
 class InvalidRefreshToken(Exception):
-    pass
+    def __init__(self, message: str = "Refresh token is invalid or expired") -> None:
+        super().__init__(message)
 
 
 class RefreshTokenReuseDetected(InvalidRefreshToken):
-    pass
+    def __init__(self) -> None:
+        super().__init__("Refresh token reuse detected; this session was revoked")
 
 
 class InvalidCredentials(Exception):
@@ -18,7 +23,7 @@ class LoginEmailNotVerified(Exception):
     pass
 
 
-class LoginAccountInactive(Exception):
+class LoginAccountInactive(AppError):
     pass
 
 
