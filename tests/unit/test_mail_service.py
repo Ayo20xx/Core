@@ -1,8 +1,8 @@
 import ssl
-from types import SimpleNamespace
 
 import pytest
 
+from app.core.config import Settings, setting
 from app.services import mail_service
 from app.services.mail_service import MailDeliveryError
 
@@ -27,20 +27,11 @@ class FakeSMTP:
 
 @pytest.mark.asyncio
 async def test_verification_email_uses_supported_tls_context(monkeypatch):
-    monkeypatch.setattr(
-        mail_service,
-        "setting",
-        SimpleNamespace(
-            smtp_host="smtp.example.test",
-            smtp_port=587,
-            smtp_user="sender@example.test",
-            smtp_password="test-password",
-        ),
-    )
+    settings = make_settings()
     smtp = FakeSMTP()
     monkeypatch.setattr(mail_service.aiosmtplib, "SMTP", lambda **kwargs: _smtp_instance(smtp, kwargs))
 
-    await mail_service.MailService().send_verification_code(
+    await mail_service.MailService(settings=settings).send_verification_code(
         "customer@example.test",
         "012345",
     )
@@ -56,16 +47,7 @@ async def test_verification_email_uses_supported_tls_context(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_mail_service_wraps_smtp_errors(monkeypatch):
-    monkeypatch.setattr(
-        mail_service,
-        "setting",
-        SimpleNamespace(
-            smtp_host="smtp.example.test",
-            smtp_port=587,
-            smtp_user="sender@example.test",
-            smtp_password="test-password",
-        ),
-    )
+    settings = make_settings()
 
     class FailingSMTP(FakeSMTP):
         async def send_message(self, _message):
@@ -78,12 +60,37 @@ async def test_mail_service_wraps_smtp_errors(monkeypatch):
     )
 
     with pytest.raises(MailDeliveryError) as error:
-        await mail_service.MailService().send_verification_code(
+        await mail_service.MailService(settings=settings).send_verification_code(
             "customer@example.test",
             "012345",
         )
 
     assert isinstance(error.value.__cause__, OSError)
+
+
+def test_mail_service_rejects_missing_credentials_at_construction():
+    settings = make_settings(
+        smtp_user="",
+        smtp_password="",
+    )
+
+    with pytest.raises(ValueError, match="SMTP_USER and SMTP_PASSWORD"):
+        mail_service.MailService(settings=settings)
+
+
+def make_settings(
+    *,
+    smtp_user: str = "sender@example.test",
+    smtp_password: str = "test-password",
+) -> Settings:
+    return setting.model_copy(
+        update={
+            "smtp_host": "smtp.example.test",
+            "smtp_port": 587,
+            "smtp_user": smtp_user,
+            "smtp_password": smtp_password,
+        }
+    )
 
 
 def _smtp_instance(smtp, kwargs):

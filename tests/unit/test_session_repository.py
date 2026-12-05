@@ -40,14 +40,15 @@ async def test_user_agent_is_truncated_before_persistence() -> None:
         created_at=now,
         expires_at=session_row.expires_at,
     )
+    session_row.refresh_tokens.append(token_row)
     session = RecordingSession()
 
     await SessionRepository().add_session(
         cast(AsyncSession, session),
         session_row,
-        token_row,
     )
 
     assert session_row.user_agent == "x" * 512
-    assert session.added == [session_row, token_row]
-    assert session.flush_count == 1
+    assert session.added == [session_row]
+    assert session_row.refresh_tokens == [token_row]
+    assert session.flush_count == 0

@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, ForeignKey, String, Uuid, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 
@@ -33,6 +33,10 @@ class UserSession(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
 
 
 class RefreshToken(Base):
@@ -59,4 +63,9 @@ class RefreshToken(Base):
         Uuid(as_uuid=True),
         ForeignKey("refresh_tokens.id", ondelete="SET NULL"),
         nullable=True,
+    )
+    session: Mapped["UserSession"] = relationship(back_populates="refresh_tokens")
+    replaced_by: Mapped["RefreshToken | None"] = relationship(
+        remote_side="RefreshToken.id",
+        foreign_keys=[replaced_by_id],
     )

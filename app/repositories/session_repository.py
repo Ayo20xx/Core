@@ -13,13 +13,10 @@ class SessionRepository:
         self,
         session: AsyncSession,
         session_row: UserSession,
-        token_row: RefreshToken,
     ) -> None:
         if session_row.user_agent is not None:
             session_row.user_agent = session_row.user_agent[:512]
         session.add(session_row)
-        await session.flush()
-        session.add(token_row)
 
     async def get_refresh_token_for_update(
         self,
@@ -37,13 +34,13 @@ class SessionRepository:
         self,
         session: AsyncSession,
         session_id: UUID,
-    ) -> UserSession | None:
+    ) -> UserSession:
         result = await session.execute(
             select(UserSession)
             .where(UserSession.id == session_id)
             .with_for_update()
         )
-        return result.scalar_one_or_none()
+        return result.scalar_one()
 
     async def get_session(
         self,
@@ -63,15 +60,10 @@ class SessionRepository:
         self,
         session: AsyncSession,
         current_token: RefreshToken,
-        new_token: RefreshToken,
-        session_row: UserSession,
         now: datetime,
     ) -> None:
-        session.add(new_token)
-        await session.flush()
         current_token.used_at = now
-        current_token.replaced_by_id = new_token.id
-        session_row.last_used_at = now
+        session.add(current_token)
 
     async def list_user_sessions(
         self,

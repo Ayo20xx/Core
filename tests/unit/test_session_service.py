@@ -2,10 +2,17 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
-from app.models.auth_session import UserSession
+from app.db.base import Base
+from app.models.auth_session import RefreshToken, UserSession
 from app.models.user import User
-from app.services.session_service import SessionService, SessionUsability
+from app.services.session_service import (
+    SessionService,
+    SessionUsability,
+    hash_refresh_token,
+)
 
 
 def _make_session(
@@ -94,3 +101,62 @@ def test_session_usability_is_centralized(
     result = SessionService._session_usability(session_row, user, user_id, now)
 
     assert result is expected
+
+
+def test_issue_token_creates_token_and_links_replacement():
+    now = datetime.now(UTC)
+    session_row = _make_session(uuid4(), now)
+    current_token = RefreshToken(
+        id=uuid4(),
+        session_id=session_row.id,
+        token_hash="a" * 64,
+        expires_at=session_row.expires_at,
+    )
+
+    raw_token = SessionService._issue_token(session_row, now, current_token)
+
+    issued_token = current_token.replaced_by
+    assert issued_token is not None
+    assert issued_token in session_row.refresh_tokens
+    assert issued_token.session is session_row
+    assert issued_token.token_hash == hash_refresh_token(raw_token)
+    assert session_row.last_used_at == now
+
+
+def test_issued_tokens_persist_with_generated_ids_and_replacement_link():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    now = datetime.now(UTC)
+
+    with Session(engine) as db:
+        user = _make_user(uuid4())
+        db.add(user)
+        db.flush()
+
+        session_row = UserSession(
+            user_id=user.id,
+            expires_at=now + timedelta(days=1),
+        )
+        first_raw_token = SessionService._issue_token(session_row, now)
+        db.add(session_row)
+        db.commit()
+
+        current_token = session_row.refresh_tokens[0]
+        second_raw_token = SessionService._issue_token(
+            session_row,
+            now + timedelta(minutes=1),
+            replacing_token=current_token,
+        )
+        db.commit()
+
+        replacement = current_token.replaced_by
+        assert first_raw_token != second_raw_token
+        assert session_row.id is not None
+        assert current_token.session_id == session_row.id
+        assert current_token.id is not None
+        assert replacement is not None
+        assert replacement.id is not None
+        assert replacement.session_id == session_row.id
+        assert current_token.replaced_by_id == replacement.id
+
+    engine.dispose()

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum, auto
 import hashlib
 import secrets
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +41,23 @@ def hash_refresh_token(token: str) -> str:
 class SessionService:
     def __init__(self, repository: SessionRepository | None = None) -> None:
         self.repository = repository or SessionRepository()
+
+    @staticmethod
+    def _issue_token(
+        session_row: UserSession,
+        now: datetime,
+        replacing_token: RefreshToken | None = None,
+    ) -> str:
+        raw_token = secrets.token_urlsafe(32)
+        token_row = RefreshToken(
+            token_hash=hash_refresh_token(raw_token),
+            expires_at=session_row.expires_at,
+        )
+        token_row.session = session_row
+        session_row.last_used_at = now
+        if replacing_token is not None:
+            replacing_token.replaced_by = token_row
+        return raw_token
 
     @staticmethod
     def _session_usability(
@@ -97,23 +114,13 @@ class SessionService:
         now = datetime.now(UTC)
         expires_at = now + timedelta(days=setting.refresh_token_ttl_days)
         session_row = UserSession(
-            id=uuid4(),
             user_id=user.id,
             device_name=device_name,
             user_agent=user_agent,
-            created_at=now,
-            last_used_at=now,
             expires_at=expires_at,
         )
-        raw_token = secrets.token_urlsafe(32)
-        token_row = RefreshToken(
-            id=uuid4(),
-            session_id=session_row.id,
-            token_hash=hash_refresh_token(raw_token),
-            created_at=now,
-            expires_at=expires_at,
-        )
-        await self.repository.add_session(db, session_row, token_row)
+        raw_token = self._issue_token(session_row, now)
+        await self.repository.add_session(db, session_row)
         await db.commit()
         return SessionCredentials(
             session=session_row,
@@ -139,9 +146,6 @@ class SessionService:
             db,
             token_row.session_id,
         )
-        if session_row is None:
-            await db.rollback()
-            raise InvalidRefreshToken
 
         if token_row.used_at is not None:
             await self.repository.revoke_session(db, session_row, now)
@@ -167,20 +171,14 @@ class SessionService:
             await db.commit()
             raise InvalidRefreshToken
 
-        new_raw_token = secrets.token_urlsafe(32)
-        new_token_id = uuid4()
-        new_token_row = RefreshToken(
-            id=new_token_id,
-            session_id=session_row.id,
-            token_hash=hash_refresh_token(new_raw_token),
-            created_at=now,
-            expires_at=session_row.expires_at,
+        new_raw_token = self._issue_token(
+            session_row,
+            now,
+            replacing_token=token_row,
         )
         await self.repository.add_rotated_token(
             db,
             token_row,
-            new_token_row,
-            session_row,
             now,
         )
         await db.commit()

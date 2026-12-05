@@ -5,11 +5,9 @@ from pathlib import Path
 import aiosmtplib
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from app.core.config import setting
+from app.core.config import Settings, setting
 
-# Templates directory
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-TEMPLATES_DIR = PROJECT_ROOT / "app" / "templates"
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
 
 class MailDeliveryError(Exception):
@@ -25,26 +23,23 @@ jinja_env = Environment(
 
 
 class MailService:
-    def __init__(self):
-        self.smtp_host = setting.smtp_host
-        self.smtp_port = setting.smtp_port
-        self.smtp_user = setting.smtp_user
-        self.smtp_password = setting.smtp_password
+    def __init__(self, settings: Settings = setting) -> None:
+        self.settings = settings
+        self._validate_settings()
 
     def _validate_settings(self) -> None:
-        if not self.smtp_user or not self.smtp_password:
+        if not self.settings.smtp_user or not self.settings.smtp_password:
             raise ValueError("SMTP_USER and SMTP_PASSWORD must be configured")
 
     async def send_verification_code(self, to_email: str, code: str) -> None:
         """Send a verification code email."""
         try:
-            self._validate_settings()
             html_content = jinja_env.get_template("verification_email.html").render(
                 code=code
             )
 
             message = EmailMessage()
-            message["From"] = f"CORE <{self.smtp_user}>"
+            message["From"] = f"CORE <{self.settings.smtp_user}>"
             message["To"] = to_email
             message["Subject"] = "Your CORE Verification Code"
             message.set_content("Your verification code is: " + code)
@@ -52,12 +47,15 @@ class MailService:
 
             context_obj = ssl.create_default_context()
             async with aiosmtplib.SMTP(
-                hostname=self.smtp_host,
-                port=self.smtp_port,
+                hostname=self.settings.smtp_host,
+                port=self.settings.smtp_port,
                 start_tls=True,
                 tls_context=context_obj,
             ) as smtp:
-                await smtp.login(self.smtp_user, self.smtp_password)
+                await smtp.login(
+                    self.settings.smtp_user,
+                    self.settings.smtp_password,
+                )
                 await smtp.send_message(message)
         except (ValueError, aiosmtplib.SMTPException, OSError) as exc:
             raise MailDeliveryError("Unable to deliver verification email") from exc
