@@ -4,12 +4,12 @@ from typing import Annotated
 from fastapi import Depends
 from redis.asyncio import Redis as RedisClient
 
-from app.core.config import RedisSettings
+from app.core.config import setting
 
 
 @lru_cache
 def get_redis() -> RedisClient:
-    return RedisSettings().redis_client()
+    return setting.redis_client()
 
 
 async def close_redis() -> None:

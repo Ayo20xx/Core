@@ -7,7 +7,7 @@ from redis.asyncio import Redis as RedisClient
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import auth_setting
+from app.core.config import setting
 from app.exceptions.verification import (
     EmailAlreadyVerified,
     VerificationAttemptsExceeded,
@@ -27,7 +27,7 @@ MAX_VERIFICATION_ATTEMPTS = 5
 
 
 def verification_code_digest(code: str) -> str:
-    key = auth_setting.jwt_secret_key.get_secret_value().encode("utf-8")
+    key = setting.jwt_secret_key.get_secret_value().encode("utf-8")
     message = b"core:email-verification-code:" + code.encode("utf-8")
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 

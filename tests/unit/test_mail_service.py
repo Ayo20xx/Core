@@ -29,7 +29,7 @@ class FakeSMTP:
 async def test_verification_email_uses_supported_tls_context(monkeypatch):
     monkeypatch.setattr(
         mail_service,
-        "smtp_setting",
+        "setting",
         SimpleNamespace(
             smtp_host="smtp.example.test",
             smtp_port=587,
@@ -58,7 +58,7 @@ async def test_verification_email_uses_supported_tls_context(monkeypatch):
 async def test_mail_service_wraps_smtp_errors(monkeypatch):
     monkeypatch.setattr(
         mail_service,
-        "smtp_setting",
+        "setting",
         SimpleNamespace(
             smtp_host="smtp.example.test",
             smtp_port=587,

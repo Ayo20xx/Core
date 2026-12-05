@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import auth_setting
+from app.core.config import setting
 from app.core.tokens import create_access_token
 from app.exceptions.auth import InvalidRefreshToken, RefreshTokenReuseDetected
 from app.models.auth_session import RefreshToken, UserSession
@@ -95,7 +95,7 @@ class SessionService:
         user_agent: str | None,
     ) -> SessionCredentials:
         now = datetime.now(UTC)
-        expires_at = now + timedelta(days=auth_setting.refresh_token_ttl_days)
+        expires_at = now + timedelta(days=setting.refresh_token_ttl_days)
         session_row = UserSession(
             id=uuid4(),
             user_id=user.id,

@@ -5,7 +5,7 @@ from pathlib import Path
 import aiosmtplib
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from app.core.config import smtp_setting
+from app.core.config import setting
 
 # Templates directory
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -26,10 +26,10 @@ jinja_env = Environment(
 
 class MailService:
     def __init__(self):
-        self.smtp_host = smtp_setting.smtp_host
-        self.smtp_port = smtp_setting.smtp_port
-        self.smtp_user = smtp_setting.smtp_user
-        self.smtp_password = smtp_setting.smtp_password
+        self.smtp_host = setting.smtp_host
+        self.smtp_port = setting.smtp_port
+        self.smtp_user = setting.smtp_user
+        self.smtp_password = setting.smtp_password
 
     def _validate_settings(self) -> None:
         if not self.smtp_user or not self.smtp_password:

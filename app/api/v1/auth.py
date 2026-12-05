@@ -5,7 +5,7 @@ from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api.deps import CurrentAuthDep, SessionDep
-from app.core.config import auth_setting, setting
+from app.core.config import setting
 from app.core.redis import RedisDep
 from app.exceptions.auth import (
     EmailException,
@@ -45,10 +45,10 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
         key=REFRESH_COOKIE_NAME,
         value=raw_token,
         httponly=True,
-        secure=setting.ENVIRONMENT.lower() in {"production", "prod"},
+        secure=setting.is_production,
         samesite="lax",
         path=REFRESH_COOKIE_PATH,
-        max_age=auth_setting.refresh_token_ttl_days * 24 * 60 * 60,
+        max_age=setting.refresh_token_ttl_days * 24 * 60 * 60,
     )
 
 
@@ -56,7 +56,7 @@ def _clear_refresh_cookie(response: Response) -> None:
     response.delete_cookie(
         key=REFRESH_COOKIE_NAME,
         httponly=True,
-        secure=setting.ENVIRONMENT.lower() in {"production", "prod"},
+        secure=setting.is_production,
         samesite="lax",
         path=REFRESH_COOKIE_PATH,
     )
@@ -166,7 +166,7 @@ async def login(
 
     return TokenResponse(
         access_token=credentials.access_token,
-        expires_in=auth_setting.access_token_ttl_minutes * 60,
+        expires_in=setting.access_token_ttl_minutes * 60,
     )
 
 
@@ -192,7 +192,7 @@ async def refresh_access_token(
     _set_refresh_cookie(response, credentials.refresh_token)
     return TokenResponse(
         access_token=credentials.access_token,
-        expires_in=auth_setting.access_token_ttl_minutes * 60,
+        expires_in=setting.access_token_ttl_minutes * 60,
     )
 
 
