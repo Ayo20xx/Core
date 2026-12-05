@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import secrets
 from datetime import UTC, datetime
 
@@ -24,6 +25,7 @@ from app.services.mail_service import MailDeliveryError, MailService
 
 CODE_TTL_SECONDS = 900
 MAX_VERIFICATION_ATTEMPTS = 5
+logger = logging.getLogger(__name__)
 
 
 def verification_code_digest(code: str) -> str:
@@ -63,6 +65,16 @@ class VerificationService:
             except RedisError as redis_exc:
                 raise VerificationUnavailable from redis_exc
             raise VerificationEmailUnavailable from exc
+
+    async def send_registration_code(self, email: str) -> None:
+        try:
+            await self.send_code(email)
+        except VerificationUnavailable:
+            logger.warning(
+                "Could not issue or send a verification code after registration; "
+                "the user can request another code.",
+                exc_info=True,
+            )
 
     async def verify(self, session: AsyncSession, email: str, code: str) -> User:
         key = f"verification:code:{email}"

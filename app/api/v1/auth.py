@@ -1,4 +1,3 @@
-import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
@@ -17,7 +16,6 @@ from app.exceptions.auth import (
 )
 from app.exceptions.verification import (
     EmailAlreadyVerified,
-    VerificationUnavailable,
     VerificationUserNotFound,
 )
 from app.schemas.auth import (
@@ -33,7 +31,6 @@ from app.services.session_service import SessionService
 from app.services.verification_service import VerificationService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-logger = logging.getLogger(__name__)
 
 REFRESH_COOKIE_NAME = "core_refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
@@ -73,14 +70,7 @@ async def register(
     except EmailException as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    try:
-        await VerificationService(redis).send_code(user.email)
-    except VerificationUnavailable:
-        logger.warning(
-            "Could not issue or send a verification code after registration; "
-            "the user can request another code.",
-            exc_info=True,
-        )
+    await VerificationService(redis).send_registration_code(user.email)
 
     return UsersRead.model_validate(user)
 

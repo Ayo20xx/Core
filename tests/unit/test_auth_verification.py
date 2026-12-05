@@ -106,8 +106,9 @@ class FakeRepository:
 
 
 class FakeMail:
-    codes: list[str] = []
-    fail = False
+    def __init__(self):
+        self.codes: list[str] = []
+        self.fail = False
 
     async def send_verification_code(self, _email: str, code: str):
         if self.fail:
@@ -130,33 +131,26 @@ def make_user():
 
 
 @pytest.fixture
-def verification_setup(monkeypatch):
+def verification_setup():
     redis = FakeRedis()
     session = FakeSession()
     user = make_user()
-    FakeMail.codes = []
-    FakeMail.fail = False
-    monkeypatch.setattr(verification_service, "MailService", FakeMail)
-    monkeypatch.setattr(
-        verification_service,
-        "UserRepository",
-        lambda: FakeRepository(user),
+    mail = FakeMail()
+    service = verification_service.VerificationService(
+        redis,
+        repository=FakeRepository(user),
+        mail_service=mail,
     )
-    return redis, session, user
+    return redis, session, user, service, mail
 
 
 @pytest.mark.asyncio
-async def test_register_and_verify_successfully(monkeypatch, verification_setup):
-    redis, session, user = verification_setup
-    monkeypatch.setattr(auth, "AuthService", lambda: SimpleNamespace(
-        register=_return_user(user)
-    ))
+async def test_send_and_verify_code_successfully(verification_setup):
+    redis, session, user, service, mail = verification_setup
+    await service.send_code(user.email)
 
-    result = await auth.register(session, SimpleNamespace(email=user.email), redis)
-
-    assert result.email == user.email
-    assert len(FakeMail.codes) == 1
-    code = FakeMail.codes[0]
+    assert len(mail.codes) == 1
+    code = mail.codes[0]
     assert len(code) == 6 and code.isascii() and code.isdecimal()
     stored_code = await redis.get(f"verification:code:{user.email}")
     assert stored_code == verification_service.verification_code_digest(code)
@@ -166,26 +160,16 @@ async def test_register_and_verify_successfully(monkeypatch, verification_setup)
         == verification_service.CODE_TTL_SECONDS
     )
 
-    verified = await auth.verify_code(
-        session,
-        VerificationCodeCreate(email=user.email, code=code),
-        redis,
-    )
-    assert verified.email_verified_at is not None
+    verified = await service.verify(session, user.email, code)
+    assert verified is user
+    assert user.email_verified_at is not None
     assert session.commits == 1
     assert await redis.get(f"verification:code:{user.email}") is None
 
 
-def _return_user(user):
-    async def register(_session, _body):
-        return user
-
-    return register
-
-
 @pytest.mark.asyncio
 async def test_expired_code_is_rejected(verification_setup):
-    redis, session, user = verification_setup
+    redis, session, user, service, _mail = verification_setup
     key = f"verification:code:{user.email}"
     await redis.setex(
         key,
@@ -195,16 +179,12 @@ async def test_expired_code_is_rejected(verification_setup):
     redis.expired.add(key)
 
     with pytest.raises(VerificationCodeNotFound):
-        await auth.verify_code(
-            session,
-            VerificationCodeCreate(email=user.email, code="123456"),
-            redis,
-        )
+        await service.verify(session, user.email, "123456")
 
 
 @pytest.mark.asyncio
 async def test_wrong_code_locks_when_attempt_limit_is_reached(verification_setup):
-    redis, session, user = verification_setup
+    redis, session, user, service, _mail = verification_setup
     await redis.setex(
         f"verification:code:{user.email}",
         verification_service.CODE_TTL_SECONDS,
@@ -213,40 +193,30 @@ async def test_wrong_code_locks_when_attempt_limit_is_reached(verification_setup
 
     for _ in range(2):
         with pytest.raises(VerificationCodeInvalid):
-            await auth.verify_code(
-                session,
-                VerificationCodeCreate(email=user.email, code="000000"),
-                redis,
-            )
+            await service.verify(session, user.email, "000000")
 
     with pytest.raises(VerificationAttemptsExceeded):
-        await auth.verify_code(
-            session,
-            VerificationCodeCreate(email=user.email, code="000000"),
-            redis,
-        )
+        await service.verify(session, user.email, "000000")
     assert await redis.get(f"verification:code:{user.email}") is None
 
 
 @pytest.mark.asyncio
 async def test_used_code_cannot_be_replayed(verification_setup):
-    redis, session, user = verification_setup
+    redis, session, user, service, _mail = verification_setup
     code = "012345"
     await redis.setex(
         f"verification:code:{user.email}",
         verification_service.CODE_TTL_SECONDS,
         verification_service.verification_code_digest(code),
     )
-    payload = VerificationCodeCreate(email=user.email, code=code)
-
-    await auth.verify_code(session, payload, redis)
+    await service.verify(session, user.email, code)
     with pytest.raises(VerificationCodeNotFound):
-        await auth.verify_code(session, payload, redis)
+        await service.verify(session, user.email, code)
 
 
 @pytest.mark.asyncio
 async def test_resend_invalidates_previous_code(verification_setup):
-    redis, session, user = verification_setup
+    redis, session, user, service, mail = verification_setup
     old_code = "111111"
     await redis.setex(
         f"verification:code:{user.email}",
@@ -254,44 +224,27 @@ async def test_resend_invalidates_previous_code(verification_setup):
         verification_service.verification_code_digest(old_code),
     )
 
-    result = await auth.resend_verification_code(
-        session,
-        SimpleNamespace(email=user.email),
-        redis,
-    )
+    await service.resend(session, user.email)
 
-    assert result["detail"] == (
-        "If an account exists for this email, a new verification code has been sent."
-    )
-    new_code = FakeMail.codes[-1]
+    new_code = mail.codes[-1]
     assert new_code != old_code
     with pytest.raises(VerificationCodeInvalid):
-        await auth.verify_code(
-            session,
-            VerificationCodeCreate(email=user.email, code=old_code),
-            redis,
-        )
-    await auth.verify_code(
-        session,
-        VerificationCodeCreate(email=user.email, code=new_code),
-        redis,
-    )
+        await service.verify(session, user.email, old_code)
+    await service.verify(session, user.email, new_code)
 
 
 @pytest.mark.asyncio
 async def test_concurrent_verification_only_succeeds_once(verification_setup):
-    redis, session, user = verification_setup
+    redis, session, user, service, _mail = verification_setup
     code = "123456"
     await redis.setex(
         f"verification:code:{user.email}",
         verification_service.CODE_TTL_SECONDS,
         verification_service.verification_code_digest(code),
     )
-    payload = VerificationCodeCreate(email=user.email, code=code)
-
     outcomes = await asyncio.gather(
-        auth.verify_code(session, payload, redis),
-        auth.verify_code(session, payload, redis),
+        service.verify(session, user.email, code),
+        service.verify(session, user.email, code),
         return_exceptions=True,
     )
     assert sum(not isinstance(outcome, Exception) for outcome in outcomes) == 1
@@ -299,31 +252,22 @@ async def test_concurrent_verification_only_succeeds_once(verification_setup):
 
 
 @pytest.mark.asyncio
-async def test_smtp_failure_does_not_fail_registration(monkeypatch, verification_setup):
-    redis, session, user = verification_setup
-    FakeMail.fail = True
-    monkeypatch.setattr(auth, "AuthService", lambda: SimpleNamespace(
-        register=_return_user(user)
-    ))
+async def test_registration_verification_delivery_is_best_effort(verification_setup):
+    redis, _session, user, service, mail = verification_setup
+    mail.fail = True
 
-    result = await auth.register(session, SimpleNamespace(email=user.email), redis)
+    await service.send_registration_code(user.email)
 
-    assert result.email == user.email
-    assert result.email_verified_at is None
     assert await redis.get(f"verification:code:{user.email}") is None
 
 
 @pytest.mark.asyncio
 async def test_redis_outage_returns_service_unavailable(verification_setup):
-    redis, session, user = verification_setup
+    redis, session, user, service, _mail = verification_setup
     redis.fail = True
 
     with pytest.raises(VerificationUnavailable):
-        await auth.verify_code(
-            session,
-            VerificationCodeCreate(email=user.email, code="123456"),
-            redis,
-        )
+        await service.verify(session, user.email, "123456")
 
 
 def test_verification_code_requires_six_ascii_digits():
@@ -374,7 +318,7 @@ def test_login_device_name_is_normalized_and_limited():
 
 @pytest.mark.asyncio
 async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setup):
-    _redis, session, user = verification_setup
+    _redis, session, user, _verification, _mail = verification_setup
     monkeypatch.setattr(
         auth,
         "AuthService",
@@ -412,7 +356,7 @@ async def test_unknown_email_checks_dummy_password_hash(
     monkeypatch: pytest.MonkeyPatch,
     verification_setup,
 ) -> None:
-    redis, session, _user = verification_setup
+    redis, session, _user, _verification, _mail = verification_setup
     verified_hashes = []
 
     def reject_password(_password: str, password_hash: str) -> bool:
@@ -451,7 +395,7 @@ async def test_login_maps_account_state_errors(
     active: bool,
     expected_detail: str,
 ) -> None:
-    redis, session, user = verification_setup
+    redis, session, user, _verification, _mail = verification_setup
     if verified:
         user.email_verified_at = datetime.now(UTC)
     user.is_active = active
