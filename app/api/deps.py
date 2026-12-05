@@ -13,6 +13,7 @@ from app.core.tokens import decode_access_token
 from app.db.session import get_session
 from app.models.auth_session import UserSession
 from app.models.user import User
+from app.services.session_service import SessionService
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
@@ -47,27 +48,18 @@ async def get_auth_context(
     except (jwt.InvalidTokenError, KeyError, ValueError) as exc:
         raise unauthorized from exc
 
-    auth_session = await db.get(UserSession, session_id)
     now = datetime.now(UTC)
-    if (
-        auth_session is None
-        or auth_session.user_id != user_id
-        or auth_session.revoked_at is not None
-        or auth_session.expires_at <= now
-    ):
+    active_session = await SessionService().get_active_session(
+        db,
+        session_id,
+        user_id,
+        now,
+    )
+    if active_session is None:
         raise unauthorized
 
-    user = await db.get(User, user_id)
-    if (
-        user is None
-        or not user.is_active
-        or user.email_verified_at is None
-    ):
-        raise unauthorized
-
-    if auth_session.last_used_at <= now - timedelta(minutes=5):
-        auth_session.last_used_at = now
-        await db.commit()
+    auth_session = active_session.session
+    user = active_session.user
 
     return AuthContext(user=user, session=auth_session)
 

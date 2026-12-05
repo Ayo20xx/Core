@@ -78,7 +78,9 @@ class AuthService:
         )
 
         try:
-            return await self.repository.add(session, user)
+            user = await self.repository.add(session, user)
+            await session.commit()
+            return user
         except exc.IntegrityError as error:
             await session.rollback()
             raise EmailException("Email already taken.") from error

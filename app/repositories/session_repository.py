@@ -45,6 +45,13 @@ class SessionRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_session(
+        self,
+        session: AsyncSession,
+        session_id: UUID,
+    ) -> UserSession | None:
+        return await session.get(UserSession, session_id)
+
     async def get_user(
         self,
         session: AsyncSession,

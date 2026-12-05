@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum, auto
 import hashlib
 import secrets
 from uuid import UUID, uuid4
@@ -21,6 +22,18 @@ class SessionCredentials:
     access_token: str
 
 
+@dataclass(frozen=True)
+class ActiveSession:
+    session: UserSession
+    user: User
+
+
+class SessionUsability(Enum):
+    ACTIVE = auto()
+    SESSION_INVALID = auto()
+    USER_INVALID = auto()
+
+
 def hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -28,6 +41,51 @@ def hash_refresh_token(token: str) -> str:
 class SessionService:
     def __init__(self, repository: SessionRepository | None = None) -> None:
         self.repository = repository or SessionRepository()
+
+    @staticmethod
+    def _session_usability(
+        session_row: UserSession,
+        user: User | None,
+        user_id: UUID,
+        now: datetime,
+    ) -> SessionUsability:
+        if (
+            session_row.user_id != user_id
+            or session_row.revoked_at is not None
+            or session_row.expires_at <= now
+        ):
+            return SessionUsability.SESSION_INVALID
+        if (
+            user is None
+            or user.id != user_id
+            or not user.is_active
+            or user.email_verified_at is None
+        ):
+            return SessionUsability.USER_INVALID
+        return SessionUsability.ACTIVE
+
+    async def get_active_session(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        user_id: UUID,
+        now: datetime,
+    ) -> ActiveSession | None:
+        session_row = await self.repository.get_session(db, session_id)
+        if session_row is None:
+            return None
+
+        user = await self.repository.get_user(db, user_id)
+        if (
+            self._session_usability(session_row, user, user_id, now)
+            is not SessionUsability.ACTIVE
+        ):
+            return None
+
+        assert user is not None
+        if session_row.last_used_at <= now - timedelta(minutes=5):
+            session_row.last_used_at = now
+        return ActiveSession(session=session_row, user=user)
 
     async def create_session(
         self,
@@ -90,17 +148,21 @@ class SessionService:
             await db.commit()
             raise RefreshTokenReuseDetected
 
-        if (
-            token_row.revoked_at is not None
-            or session_row.revoked_at is not None
-            or token_row.expires_at <= now
-            or session_row.expires_at <= now
-        ):
+        if token_row.revoked_at is not None or token_row.expires_at <= now:
             await db.rollback()
             raise InvalidRefreshToken
 
         user = await self.repository.get_user(db, session_row.user_id)
-        if user is None or not user.is_active or user.email_verified_at is None:
+        usability = self._session_usability(
+            session_row,
+            user,
+            session_row.user_id,
+            now,
+        )
+        if usability is SessionUsability.SESSION_INVALID:
+            await db.rollback()
+            raise InvalidRefreshToken
+        if usability is SessionUsability.USER_INVALID:
             await self.repository.revoke_session(db, session_row, now)
             await db.commit()
             raise InvalidRefreshToken
@@ -137,7 +199,9 @@ class SessionService:
         db: AsyncSession,
         user_id: UUID,
     ) -> list[UserSession]:
-        return await self.repository.list_user_sessions(db, user_id)
+        sessions = await self.repository.list_user_sessions(db, user_id)
+        await db.commit()
+        return sessions
 
     async def revoke_session(
         self,
