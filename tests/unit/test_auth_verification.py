@@ -20,12 +20,12 @@ from app.exceptions.verification import (
     VerificationError,
     VerificationUnavailable,
 )
-from app.schemas.user import (
+from app.schemas.auth import (
     LoginRequest,
-    UsersCreate,
     VerificationCodeCreate,
     VerificationEmailRequest,
 )
+from app.schemas.user import UsersCreate
 from app.services import auth_service, login_rate_limiter, verification_service
 from app.services.mail_service import MailDeliveryError
 

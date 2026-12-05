@@ -20,15 +20,14 @@ from app.exceptions.verification import (
     VerificationUnavailable,
     VerificationUserNotFound,
 )
-from app.schemas.user import (
+from app.schemas.auth import (
     LoginRequest,
     TokenResponse,
-    UsersCreate,
     UserSessionRead,
-    UsersRead,
     VerificationCodeCreate,
     VerificationEmailRequest,
 )
+from app.schemas.user import UsersCreate, UsersRead
 from app.services.auth_service import AuthService
 from app.services.session_service import SessionService
 from app.services.verification_service import VerificationService
