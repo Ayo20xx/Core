@@ -1,18 +1,19 @@
 from sqlalchemy import exc
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import EmailException
 from app.core.security import hash_password
+from app.exceptions.auth import EmailException
 from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.schemas.user import UsersCreate
 
 
 class AuthService:
- 
-
     def __init__(self, repository: AuthRepository | None = None):
         self.repository = repository or AuthRepository()
+
+    async def get_by_email(self, session: AsyncSession, email: str) -> User | None:
+        return await self.repository.get_by_email(session, email)
 
     async def register(self, session: AsyncSession, body: UsersCreate) -> User:
         # 2. Check if email already exists

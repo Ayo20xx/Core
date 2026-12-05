@@ -7,11 +7,20 @@ from fastapi.responses import JSONResponse
 
 from app.api.deps import CurrentAuthDep, SessionDep
 from app.core.config import auth_setting, setting
-from app.core.exceptions import EmailException
 from app.core.redis import RedisDep
 from app.core.security import verify_password_hash
 from app.core.tokens import create_access_token
-from app.repositories.auth_repository import AuthRepository
+from app.exceptions.auth import (
+    EmailException,
+    InvalidRefreshToken,
+    RefreshTokenReuseDetected,
+)
+from app.exceptions.verification import (
+    EmailAlreadyVerified,
+    VerificationEmailUnavailable,
+    VerificationUnavailable,
+    VerificationUserNotFound,
+)
 from app.schemas.user import (
     LoginRequest,
     TokenResponse,
@@ -27,22 +36,8 @@ from app.services.login_rate_limiter import (
     LoginRateLimiter,
     LoginRateLimitUnavailable,
 )
-from app.services.session_service import (
-    InvalidRefreshToken,
-    RefreshTokenReuseDetected,
-    SessionService,
-)
-from app.services.verification_service import (
-    EmailAlreadyVerified,
-    VerificationAttemptsExceeded,
-    VerificationCodeAlreadyUsed,
-    VerificationCodeInvalid,
-    VerificationCodeNotFound,
-    VerificationEmailUnavailable,
-    VerificationService,
-    VerificationUnavailable,
-    VerificationUserNotFound,
-)
+from app.services.session_service import SessionService
+from app.services.verification_service import VerificationService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -103,24 +98,11 @@ async def verify_code(
     body: VerificationCodeCreate,
     redis: RedisDep,
 ) -> UsersRead:
-    try:
-        user = await VerificationService(redis).verify(
-            session,
-            body.email,
-            body.code,
-        )
-    except (VerificationCodeNotFound,
-            VerificationCodeAlreadyUsed,
-            VerificationCodeInvalid,
-            VerificationUserNotFound) as exc:
-        raise HTTPException(status_code=400, detail="Invalid or expired verification code") from exc
-    except VerificationAttemptsExceeded as exc:
-        raise HTTPException(status_code=429, detail="Too many verification attempts") from exc
-    except VerificationUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Verification is temporarily unavailable. Please try again.",
-        ) from exc
+    user = await VerificationService(redis).verify(
+        session,
+        body.email,
+        body.code,
+    )
 
     return UsersRead.model_validate(user)
 
@@ -133,22 +115,16 @@ async def resend_verification_code(
 ) -> dict[str, str]:
     try:
         await VerificationService(redis).resend(session, body.email)
-    except VerificationUserNotFound as exc:
-        raise HTTPException(status_code=202, detail="If an account exists for this email, a new verification code has been sent.") from exc
-    except EmailAlreadyVerified as exc:
-        raise HTTPException(status_code=409, detail="Email is already verified") from exc
-    except VerificationUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Verification is temporarily unavailable. Please try again.",
-        ) from exc
-    except VerificationEmailUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="The verification email could not be sent. Check SMTP settings and try again.",
-        ) from exc
+    except (VerificationUserNotFound, EmailAlreadyVerified):
+        # Intentionally silent to prevent account enumeration.
+        pass
 
-    return {"detail": "Verification email sent"}
+    return {
+        "detail": (
+            "If an account exists for this email, a new verification code "
+            "has been sent."
+        )
+    }
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -174,7 +150,7 @@ async def login(
             detail="Login is temporarily unavailable",
         ) from exc
 
-    user = await AuthRepository().get_by_email(db, email=body.email)
+    user = await AuthService().get_by_email(db, email=body.email)
     if user is None:
         try:
             await rate_limiter.record_failure(body.email, client_ip)

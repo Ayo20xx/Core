@@ -11,6 +11,13 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.responses import Response
 
 from app.api.v1 import auth
+from app.exceptions.verification import (
+    VerificationAttemptsExceeded,
+    VerificationCodeInvalid,
+    VerificationCodeNotFound,
+    VerificationError,
+    VerificationUnavailable,
+)
 from app.schemas.user import (
     LoginRequest,
     UsersCreate,
@@ -55,9 +62,10 @@ class FakeRedis:
         self.values[key] = str(int(self.values.get(key, "0")) + 1)
         return int(self.values[key])
 
-    async def expire(self, key: str, seconds: int):
+    async def expire(self, key: str, seconds: int, nx: bool = False):
         self._check()
-        self.expirations[key] = seconds
+        if not nx or key not in self.expirations:
+            self.expirations[key] = seconds
 
     async def delete(self, *keys: str):
         self._check()
@@ -184,17 +192,16 @@ async def test_expired_code_is_rejected(verification_setup):
     )
     redis.expired.add(key)
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(VerificationCodeNotFound):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code="123456"),
             redis,
         )
-    assert error.value.status_code == 400
 
 
 @pytest.mark.asyncio
-async def test_wrong_code_locks_after_five_attempts(verification_setup):
+async def test_wrong_code_locks_when_attempt_limit_is_reached(verification_setup):
     redis, session, user = verification_setup
     await redis.setex(
         f"verification:code:{user.email}",
@@ -202,22 +209,20 @@ async def test_wrong_code_locks_after_five_attempts(verification_setup):
         verification_service.verification_code_digest("123456"),
     )
 
-    for _ in range(4):
-        with pytest.raises(HTTPException) as error:
+    for _ in range(2):
+        with pytest.raises(VerificationCodeInvalid):
             await auth.verify_code(
                 session,
                 VerificationCodeCreate(email=user.email, code="000000"),
                 redis,
             )
-        assert error.value.status_code == 400
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(VerificationAttemptsExceeded):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code="000000"),
             redis,
         )
-    assert error.value.status_code == 429
     assert await redis.get(f"verification:code:{user.email}") is None
 
 
@@ -233,9 +238,8 @@ async def test_used_code_cannot_be_replayed(verification_setup):
     payload = VerificationCodeCreate(email=user.email, code=code)
 
     await auth.verify_code(session, payload, redis)
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(VerificationCodeNotFound):
         await auth.verify_code(session, payload, redis)
-    assert error.value.status_code == 400
 
 
 @pytest.mark.asyncio
@@ -254,10 +258,12 @@ async def test_resend_invalidates_previous_code(verification_setup):
         redis,
     )
 
-    assert result["detail"] == "Verification email sent"
+    assert result["detail"] == (
+        "If an account exists for this email, a new verification code has been sent."
+    )
     new_code = FakeMail.codes[-1]
     assert new_code != old_code
-    with pytest.raises(HTTPException):
+    with pytest.raises(VerificationCodeInvalid):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code=old_code),
@@ -287,7 +293,7 @@ async def test_concurrent_verification_only_succeeds_once(verification_setup):
         return_exceptions=True,
     )
     assert sum(not isinstance(outcome, Exception) for outcome in outcomes) == 1
-    assert sum(isinstance(outcome, HTTPException) for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, VerificationError) for outcome in outcomes) == 1
 
 
 @pytest.mark.asyncio
@@ -310,13 +316,12 @@ async def test_redis_outage_returns_service_unavailable(verification_setup):
     redis, session, user = verification_setup
     redis.fail = True
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(VerificationUnavailable):
         await auth.verify_code(
             session,
             VerificationCodeCreate(email=user.email, code="123456"),
             redis,
         )
-    assert error.value.status_code == 503
 
 
 def test_verification_code_requires_six_ascii_digits():
@@ -343,7 +348,11 @@ def test_email_is_normalized_by_every_request_schema():
 @pytest.mark.asyncio
 async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setup):
     _redis, session, user = verification_setup
-    monkeypatch.setattr(auth, "AuthRepository", lambda: FakeRepository(user))
+    monkeypatch.setattr(
+        auth,
+        "AuthService",
+        lambda: SimpleNamespace(get_by_email=FakeRepository(user).get_by_email),
+    )
 
     def reject_password(_password: str, _password_hash: str):
         raise VerifyMismatchError

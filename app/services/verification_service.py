@@ -8,6 +8,16 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import auth_setting
+from app.exceptions.verification import (
+    EmailAlreadyVerified,
+    VerificationAttemptsExceeded,
+    VerificationCodeAlreadyUsed,
+    VerificationCodeInvalid,
+    VerificationCodeNotFound,
+    VerificationEmailUnavailable,
+    VerificationUnavailable,
+    VerificationUserNotFound,
+)
 from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.services.mail_service import MailDeliveryError, MailService
@@ -20,38 +30,6 @@ def verification_code_digest(code: str) -> str:
     key = auth_setting.jwt_secret_key.get_secret_value().encode("utf-8")
     message = b"core:email-verification-code:" + code.encode("utf-8")
     return hmac.new(key, message, hashlib.sha256).hexdigest()
-
-
-class VerificationUnavailable(Exception):
-    pass
-
-
-class VerificationEmailUnavailable(Exception):
-    pass
-
-
-class VerificationCodeNotFound(Exception):
-    pass
-
-
-class VerificationCodeAlreadyUsed(Exception):
-    pass
-
-
-class VerificationCodeInvalid(Exception):
-    pass
-
-
-class VerificationAttemptsExceeded(Exception):
-    pass
-
-
-class VerificationUserNotFound(Exception):
-    pass
-
-
-class EmailAlreadyVerified(Exception):
-    pass
 
 
 class VerificationService:
