@@ -139,7 +139,7 @@ def verification_setup(monkeypatch):
     monkeypatch.setattr(verification_service, "MailService", FakeMail)
     monkeypatch.setattr(
         verification_service,
-        "AuthRepository",
+        "UserRepository",
         lambda: FakeRepository(user),
     )
     return redis, session, user

@@ -11,7 +11,7 @@ from app.exceptions.auth import (
     LoginEmailNotVerified,
 )
 from app.models.user import User
-from app.repositories.auth_repository import AuthRepository
+from app.repositories.user_repository import UserRepository
 from app.schemas.user import UsersCreate
 from app.services.login_rate_limiter import LoginRateLimiter
 
@@ -21,10 +21,10 @@ class AuthService:
 
     def __init__(
         self,
-        repository: AuthRepository | None = None,
+        repository: UserRepository | None = None,
         redis: RedisClient | None = None,
     ) -> None:
-        self.repository = repository or AuthRepository()
+        self.repository = repository or UserRepository()
         self.login_rate_limiter = LoginRateLimiter(redis) if redis is not None else None
 
     async def authenticate(
@@ -61,7 +61,7 @@ class AuthService:
 
     async def register(self, session: AsyncSession, body: UsersCreate) -> User:
         # 2. Check if email already exists
-        if await self.repository.exists(session, email=body.email):
+        if await self.repository.get_by_email(session, body.email) is not None:
             raise EmailException("This email is already registered.")
 
         # 3. Hash password

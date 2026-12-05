@@ -19,7 +19,7 @@ from app.exceptions.verification import (
     VerificationUserNotFound,
 )
 from app.models.user import User
-from app.repositories.auth_repository import AuthRepository
+from app.repositories.user_repository import UserRepository
 from app.services.mail_service import MailDeliveryError, MailService
 
 CODE_TTL_SECONDS = 900
@@ -36,11 +36,11 @@ class VerificationService:
     def __init__(
         self,
         redis: RedisClient,
-        repository: AuthRepository | None = None,
+        repository: UserRepository | None = None,
         mail_service: MailService | None = None,
     ) -> None:
         self.redis = redis
-        self.repository = repository or AuthRepository()
+        self.repository = repository or UserRepository()
         self.mail_service = mail_service or MailService()
 
     async def send_code(self, email: str) -> None:
