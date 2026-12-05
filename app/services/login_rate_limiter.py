@@ -3,17 +3,11 @@ import hashlib
 from redis.asyncio import Redis as RedisClient
 from redis.exceptions import RedisError
 
+from app.exceptions.auth import LoginAttemptsExceeded, LoginRateLimitUnavailable
+
 LOGIN_FAILURE_WINDOW_SECONDS = 900
 LOGIN_EMAIL_FAILURE_LIMIT = 5
 LOGIN_IP_FAILURE_LIMIT = 30
-
-
-class LoginRateLimitUnavailable(Exception):
-    pass
-
-
-class LoginAttemptsExceeded(Exception):
-    pass
 
 
 class LoginRateLimiter:

@@ -11,6 +11,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.responses import Response
 
 from app.api.v1 import auth
+from app.exceptions.auth import InvalidCredentials
 from app.exceptions.verification import (
     VerificationAttemptsExceeded,
     VerificationCodeInvalid,
@@ -24,7 +25,7 @@ from app.schemas.user import (
     VerificationCodeCreate,
     VerificationEmailRequest,
 )
-from app.services import login_rate_limiter, verification_service
+from app.services import auth_service, login_rate_limiter, verification_service
 from app.services.mail_service import MailDeliveryError
 
 
@@ -94,7 +95,7 @@ class FakeRepository:
         self.user = user
 
     async def get_by_email(self, _session, email: str):
-        return self.user if self.user.email == email else None
+        return self.user if self.user is not None and self.user.email == email else None
 
     async def verify_email(self, _session, email: str):
         user = await self.get_by_email(_session, email)
@@ -351,13 +352,16 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
     monkeypatch.setattr(
         auth,
         "AuthService",
-        lambda: SimpleNamespace(get_by_email=FakeRepository(user).get_by_email),
+        lambda redis: auth_service.AuthService(
+            repository=FakeRepository(user),
+            redis=redis,
+        ),
     )
 
     def reject_password(_password: str, _password_hash: str):
         raise VerifyMismatchError
 
-    monkeypatch.setattr(auth, "verify_password_hash", reject_password)
+    monkeypatch.setattr(auth_service, "verify_password_hash", reject_password)
     request = SimpleNamespace(
         client=SimpleNamespace(host="203.0.113.10"),
         headers={"user-agent": "test"},
@@ -375,3 +379,79 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
     with pytest.raises(HTTPException) as error:
         await auth.login(session, body, request, Response(), _redis)
     assert error.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_unknown_email_checks_dummy_password_hash(
+    monkeypatch: pytest.MonkeyPatch,
+    verification_setup,
+) -> None:
+    redis, session, _user = verification_setup
+    verified_hashes = []
+
+    def reject_password(_password: str, password_hash: str) -> bool:
+        verified_hashes.append(password_hash)
+        raise VerifyMismatchError
+
+    monkeypatch.setattr(auth_service, "verify_password_hash", reject_password)
+    service = auth_service.AuthService(
+        repository=FakeRepository(None),
+        redis=redis,
+    )
+
+    with pytest.raises(InvalidCredentials):
+        await service.authenticate(
+            session,
+            "unknown@example.com",
+            "incorrect-password",
+            "203.0.113.10",
+        )
+
+    assert verified_hashes == [service._DUMMY_PASSWORD_HASH]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("verified", "active", "expected_detail"),
+    (
+        (False, True, "Verify your email before logging in"),
+        (True, False, "This account is inactive"),
+    ),
+)
+async def test_login_maps_account_state_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    verification_setup,
+    verified: bool,
+    active: bool,
+    expected_detail: str,
+) -> None:
+    redis, session, user = verification_setup
+    if verified:
+        user.email_verified_at = datetime.now(UTC)
+    user.is_active = active
+
+    monkeypatch.setattr(auth_service, "verify_password_hash", lambda *_args: True)
+    monkeypatch.setattr(
+        auth,
+        "AuthService",
+        lambda redis: auth_service.AuthService(
+            repository=FakeRepository(user),
+            redis=redis,
+        ),
+    )
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.10"),
+        headers={"user-agent": "test"},
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await auth.login(
+            session,
+            LoginRequest(email=user.email, password="correct-password"),
+            request,
+            Response(),
+            redis,
+        )
+
+    assert error.value.status_code == 403
+    assert error.value.detail == expected_detail

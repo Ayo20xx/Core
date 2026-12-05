@@ -1,23 +1,25 @@
 import logging
 from uuid import UUID
 
-from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api.deps import CurrentAuthDep, SessionDep
 from app.core.config import auth_setting, setting
 from app.core.redis import RedisDep
-from app.core.security import verify_password_hash
 from app.core.tokens import create_access_token
 from app.exceptions.auth import (
     EmailException,
+    InvalidCredentials,
     InvalidRefreshToken,
+    LoginAccountInactive,
+    LoginAttemptsExceeded,
+    LoginEmailNotVerified,
+    LoginRateLimitUnavailable,
     RefreshTokenReuseDetected,
 )
 from app.exceptions.verification import (
     EmailAlreadyVerified,
-    VerificationEmailUnavailable,
     VerificationUnavailable,
     VerificationUserNotFound,
 )
@@ -31,11 +33,6 @@ from app.schemas.user import (
     VerificationEmailRequest,
 )
 from app.services.auth_service import AuthService
-from app.services.login_rate_limiter import (
-    LoginAttemptsExceeded,
-    LoginRateLimiter,
-    LoginRateLimitUnavailable,
-)
 from app.services.session_service import SessionService
 from app.services.verification_service import VerificationService
 
@@ -82,7 +79,7 @@ async def register(
 
     try:
         await VerificationService(redis).send_code(user.email)
-    except (VerificationUnavailable, VerificationEmailUnavailable):
+    except VerificationUnavailable:
         logger.warning(
             "Could not issue or send a verification code after registration; "
             "the user can request another code.",
@@ -135,51 +132,28 @@ async def login(
     response: Response,
     redis: RedisDep,
 ) -> TokenResponse:
-    rate_limiter = LoginRateLimiter(redis)
     client_ip = request.client.host if request.client else None
     try:
-        await rate_limiter.check(body.email, client_ip)
+        user = await AuthService(redis=redis).authenticate(
+            db,
+            body.email,
+            body.password,
+            client_ip,
+        )
+    except InvalidCredentials as exc:
+        raise HTTPException(status_code=401, detail="Invalid email or password") from exc
+    except LoginEmailNotVerified as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Verify your email before logging in",
+        ) from exc
+    except LoginAccountInactive as exc:
+        raise HTTPException(status_code=403, detail="This account is inactive") from exc
     except LoginAttemptsExceeded as exc:
         raise HTTPException(
             status_code=429,
             detail="Too many failed login attempts. Try again later.",
         ) from exc
-    except LoginRateLimitUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Login is temporarily unavailable",
-        ) from exc
-
-    user = await AuthService().get_by_email(db, email=body.email)
-    if user is None:
-        try:
-            await rate_limiter.record_failure(body.email, client_ip)
-        except LoginRateLimitUnavailable as exc:
-            raise HTTPException(
-                status_code=503,
-                detail="Login is temporarily unavailable",
-            ) from exc
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-
-    try:
-        verify_password_hash(body.password, user.password_hash)
-    except VerifyMismatchError as exc:
-        try:
-            await rate_limiter.record_failure(body.email, client_ip)
-        except LoginRateLimitUnavailable as redis_exc:
-            raise HTTPException(
-                status_code=503,
-                detail="Login is temporarily unavailable",
-            ) from redis_exc
-        raise HTTPException(status_code=401, detail="Invalid email or password") from exc
-
-    if user.email_verified_at is None:
-        raise HTTPException(status_code=403, detail="Verify your email before logging in")
-    if not user.is_active:
-        raise HTTPException(status_code=403, detail="This account is inactive")
-
-    try:
-        await rate_limiter.reset(body.email, client_ip)
     except LoginRateLimitUnavailable as exc:
         raise HTTPException(
             status_code=503,
