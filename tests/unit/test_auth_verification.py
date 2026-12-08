@@ -191,13 +191,48 @@ async def test_wrong_code_locks_when_attempt_limit_is_reached(verification_setup
         verification_service.verification_code_digest("123456"),
     )
 
-    for _ in range(2):
+    for _ in range(verification_service.MAX_VERIFICATION_ATTEMPTS - 1):
         with pytest.raises(VerificationCodeInvalid):
             await service.verify(session, user.email, "000000")
 
     with pytest.raises(VerificationAttemptsExceeded):
         await service.verify(session, user.email, "000000")
     assert await redis.get(f"verification:code:{user.email}") is None
+
+
+@pytest.mark.asyncio
+async def test_correct_code_succeeds_on_final_allowed_attempt(verification_setup):
+    redis, session, user, service, _mail = verification_setup
+    code = "123456"
+    await redis.setex(
+        f"verification:code:{user.email}",
+        verification_service.CODE_TTL_SECONDS,
+        verification_service.verification_code_digest(code),
+    )
+
+    for _ in range(verification_service.MAX_VERIFICATION_ATTEMPTS - 1):
+        with pytest.raises(VerificationCodeInvalid):
+            await service.verify(session, user.email, "000000")
+
+    assert await service.verify(session, user.email, code) is user
+
+
+@pytest.mark.asyncio
+async def test_wrong_code_does_not_reset_attempt_ttl(verification_setup):
+    redis, session, user, service, _mail = verification_setup
+    attempts_key = f"verification:attempts:{user.email}"
+    redis.values[attempts_key] = "0"
+    redis.expirations[attempts_key] = 321
+    await redis.setex(
+        f"verification:code:{user.email}",
+        verification_service.CODE_TTL_SECONDS,
+        verification_service.verification_code_digest("123456"),
+    )
+
+    with pytest.raises(VerificationCodeInvalid):
+        await service.verify(session, user.email, "000000")
+
+    assert redis.expirations[attempts_key] == 321
 
 
 @pytest.mark.asyncio

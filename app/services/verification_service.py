@@ -86,14 +86,9 @@ class VerificationService:
                 raise VerificationCodeNotFound
 
             attempts = await self.redis.incr(attempts_key)
-            await self.redis.expire(attempts_key, CODE_TTL_SECONDS, nx=True)  
-            if attempts >= MAX_VERIFICATION_ATTEMPTS:
-                await self.redis.delete(key)
-                raise VerificationAttemptsExceeded
+            await self.redis.expire(attempts_key, CODE_TTL_SECONDS, nx=True)
 
             if not secrets.compare_digest(code_hash, verification_code_digest(code)):
-                attempts = await self.redis.incr(attempts_key)
-                await self.redis.expire(attempts_key, CODE_TTL_SECONDS)
                 if attempts >= MAX_VERIFICATION_ATTEMPTS:
                     await self.redis.delete(key)
                     raise VerificationAttemptsExceeded
