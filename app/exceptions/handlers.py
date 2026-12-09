@@ -4,8 +4,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
-from app.exceptions.base import AppError
 from app.exceptions.auth import LoginAccountInactive
+from app.exceptions.base import AppError
 from app.exceptions.verification import (
     EmailAlreadyVerified,
     VerificationAttemptsExceeded,

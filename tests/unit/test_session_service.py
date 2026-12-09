@@ -9,6 +9,7 @@ from app.db.base import Base
 from app.models.auth_session import RefreshToken, UserSession
 from app.models.user import User
 from app.services.session_service import (
+    ActiveSession,
     SessionService,
     SessionUsability,
     hash_refresh_token,
@@ -52,6 +53,35 @@ def _make_user(
         created_at=now,
         updated_at=now,
     )
+
+
+class _SessionRepository:
+    def __init__(
+        self,
+        session_row: UserSession | None = None,
+        user: User | None = None,
+        sessions: list[UserSession] | None = None,
+    ) -> None:
+        self.session_row = session_row
+        self.user = user
+        self.sessions = sessions or []
+
+    async def get_session(self, _db, _session_id):
+        return self.session_row
+
+    async def get_user(self, _db, _user_id):
+        return self.user
+
+    async def list_user_sessions(self, _db, _user_id):
+        return self.sessions
+
+
+class _AsyncSession:
+    def __init__(self) -> None:
+        self.commits = 0
+
+    async def commit(self) -> None:
+        self.commits += 1
 
 
 @pytest.mark.parametrize(
@@ -101,6 +131,50 @@ def test_session_usability_is_centralized(
     result = SessionService._session_usability(session_row, user, user_id, now)
 
     assert result is expected
+
+
+@pytest.mark.asyncio
+async def test_get_active_session_commits_when_last_used_is_refreshed() -> None:
+    now = datetime.now(UTC)
+    user_id = uuid4()
+    session_row = _make_session(user_id, now - timedelta(minutes=6))
+    user = _make_user(user_id)
+    db = _AsyncSession()
+    service = SessionService(_SessionRepository(session_row, user))
+
+    result = await service.get_active_session(db, session_row.id, user_id, now)
+
+    assert isinstance(result, ActiveSession)
+    assert session_row.last_used_at == now
+    assert db.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_get_active_session_does_not_commit_when_last_used_is_recent() -> None:
+    now = datetime.now(UTC)
+    user_id = uuid4()
+    session_row = _make_session(user_id, now)
+    user = _make_user(user_id)
+    db = _AsyncSession()
+    service = SessionService(_SessionRepository(session_row, user))
+
+    result = await service.get_active_session(db, session_row.id, user_id, now)
+
+    assert isinstance(result, ActiveSession)
+    assert db.commits == 0
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_does_not_commit() -> None:
+    user_id = uuid4()
+    sessions = [_make_session(user_id, datetime.now(UTC))]
+    db = _AsyncSession()
+    service = SessionService(_SessionRepository(sessions=sessions))
+
+    result = await service.list_sessions(db, user_id)
+
+    assert result == sessions
+    assert db.commits == 0
 
 
 def test_issue_token_creates_token_and_links_replacement():

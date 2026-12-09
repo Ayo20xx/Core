@@ -1,8 +1,8 @@
+import hashlib
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum, auto
-import hashlib
-import secrets
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -102,6 +102,7 @@ class SessionService:
         assert user is not None
         if session_row.last_used_at <= now - timedelta(minutes=5):
             session_row.last_used_at = now
+            await db.commit()
         return ActiveSession(session=session_row, user=user)
 
     async def create_session(
@@ -197,9 +198,7 @@ class SessionService:
         db: AsyncSession,
         user_id: UUID,
     ) -> list[UserSession]:
-        sessions = await self.repository.list_user_sessions(db, user_id)
-        await db.commit()
-        return sessions
+        return await self.repository.list_user_sessions(db, user_id)
 
     async def revoke_session(
         self,

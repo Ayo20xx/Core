@@ -18,7 +18,9 @@ from app.exceptions.verification import (
     VerificationCodeInvalid,
     VerificationCodeNotFound,
     VerificationError,
+    VerificationResendTooSoon,
     VerificationUnavailable,
+    VerificationUserNotFound,
 )
 from app.schemas.auth import (
     LoginRequest,
@@ -47,6 +49,21 @@ class FakeRedis:
         self.values[key] = value
         self.expirations[key] = seconds
         self.expired.discard(key)
+
+    async def set(self, key: str, value: str, ex: int, nx: bool = False):
+        self._check()
+        if nx and key in self.values and key not in self.expired:
+            return None
+        self.values[key] = value
+        self.expirations[key] = ex
+        self.expired.discard(key)
+        return True
+
+    async def ttl(self, key: str):
+        self._check()
+        if key not in self.values or key in self.expired:
+            return -2
+        return self.expirations.get(key, -1)
 
     async def get(self, key: str):
         self._check()
@@ -266,6 +283,41 @@ async def test_resend_invalidates_previous_code(verification_setup):
     with pytest.raises(VerificationCodeInvalid):
         await service.verify(session, user.email, old_code)
     await service.verify(session, user.email, new_code)
+
+
+@pytest.mark.asyncio
+async def test_resend_is_limited_by_cooldown(verification_setup):
+    redis, session, user, service, mail = verification_setup
+
+    await service.resend(session, user.email)
+
+    assert redis.expirations[
+        f"verification:resend-cooldown:{user.email}"
+    ] == verification_service.RESEND_COOLDOWN_SECONDS
+    with pytest.raises(VerificationResendTooSoon) as error:
+        await service.resend(session, user.email)
+
+    assert error.value.retry_after == verification_service.RESEND_COOLDOWN_SECONDS
+    assert len(mail.codes) == 1
+
+
+@pytest.mark.asyncio
+async def test_resend_cooldown_is_consistent_for_unknown_email(verification_setup):
+    redis, session, _user, _service, mail = verification_setup
+    unknown_email = "unknown@example.com"
+    service = verification_service.VerificationService(
+        redis,
+        repository=FakeRepository(None),
+        mail_service=mail,
+    )
+
+    with pytest.raises(VerificationUserNotFound):
+        await service.resend(session, unknown_email)
+    with pytest.raises(VerificationResendTooSoon) as error:
+        await service.resend(session, unknown_email)
+
+    assert error.value.retry_after == verification_service.RESEND_COOLDOWN_SECONDS
+    assert not mail.codes
 
 
 @pytest.mark.asyncio

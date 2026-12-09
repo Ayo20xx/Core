@@ -16,6 +16,7 @@ from app.exceptions.verification import (
     VerificationCodeInvalid,
     VerificationCodeNotFound,
     VerificationEmailUnavailable,
+    VerificationResendTooSoon,
     VerificationUnavailable,
     VerificationUserNotFound,
 )
@@ -24,6 +25,7 @@ from app.repositories.user_repository import UserRepository
 from app.services.mail_service import MailDeliveryError, MailService
 
 CODE_TTL_SECONDS = 900
+RESEND_COOLDOWN_SECONDS = 60
 MAX_VERIFICATION_ATTEMPTS = 5
 logger = logging.getLogger(__name__)
 
@@ -110,6 +112,20 @@ class VerificationService:
         return user
 
     async def resend(self, session: AsyncSession, email: str) -> None:
+        cooldown_key = f"verification:resend-cooldown:{email}"
+        try:
+            acquired = await self.redis.set(
+                cooldown_key,
+                "1",
+                ex=RESEND_COOLDOWN_SECONDS,
+                nx=True,
+            )
+            if not acquired:
+                retry_after = await self.redis.ttl(cooldown_key)
+                raise VerificationResendTooSoon(max(retry_after, 1))
+        except RedisError as exc:
+            raise VerificationUnavailable from exc
+
         user = await self.repository.get_by_email(session, email=email)
         if user is None:
             raise VerificationUserNotFound
