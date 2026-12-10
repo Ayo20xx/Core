@@ -17,15 +17,38 @@ from app.services.login_rate_limiter import LoginRateLimiter
 
 
 class AuthService:
+    def __init__(self, repository: UserRepository | None = None) -> None:
+        self.repository = repository or UserRepository()
+
+    async def register(self, session: AsyncSession, body: UsersCreate) -> User:
+        password_hash = hash_password(body.password)
+
+        user = User(
+            email=body.email,
+            password_hash=password_hash,
+            first_name=body.first_name,
+            last_name=body.last_name,
+        )
+
+        try:
+            user = await self.repository.add(session, user)
+            await session.commit()
+            return user
+        except exc.IntegrityError as error:
+            await session.rollback()
+            raise EmailAlreadyRegistered from error
+
+
+class LoginService:
     _DUMMY_PASSWORD_HASH = hash_password("core-auth-dummy-password")
 
     def __init__(
         self,
+        redis: RedisClient,
         repository: UserRepository | None = None,
-        redis: RedisClient | None = None,
     ) -> None:
         self.repository = repository or UserRepository()
-        self.login_rate_limiter = LoginRateLimiter(redis) if redis is not None else None
+        self.login_rate_limiter = LoginRateLimiter(redis)
 
     async def authenticate(
         self,
@@ -34,9 +57,6 @@ class AuthService:
         password: str,
         ip: str | None,
     ) -> User:
-        if self.login_rate_limiter is None:
-            raise RuntimeError("Redis is required for authentication")
-
         await self.login_rate_limiter.check(email, ip)
         user = await self.repository.get_by_email(session, email)
         password_hash = (
@@ -56,21 +76,3 @@ class AuthService:
 
         await self.login_rate_limiter.reset(email, ip)
         return user
-
-    async def register(self, session: AsyncSession, body: UsersCreate) -> User:
-        password_hash = hash_password(body.password)
-
-        user = User(
-            email=body.email,
-            password_hash=password_hash,
-            first_name=body.first_name,
-            last_name=body.last_name,
-        )
-
-        try:
-            user = await self.repository.add(session, user)
-            await session.commit()
-            return user
-        except exc.IntegrityError as error:
-            await session.rollback()
-            raise EmailAlreadyRegistered from error

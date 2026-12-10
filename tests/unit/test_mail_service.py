@@ -1,7 +1,7 @@
 import ssl
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings, setting
 from app.services import mail_service
@@ -71,14 +71,27 @@ async def test_mail_service_wraps_smtp_errors(monkeypatch):
     assert isinstance(error.value.__cause__, OSError)
 
 
-def test_mail_service_rejects_missing_credentials_at_construction():
-    settings = make_settings(
-        smtp_user="",
-        smtp_password="",
-    )
+def test_settings_require_smtp_credentials():
+    settings_sources = {
+        "_env_file": None,
+        "_env_prefix": "TEST_",
+    }
+    required_settings = {
+        "app_name": "CORE",
+        "environment": "test",
+        "database_url": "postgresql+asyncpg://core_user:password@localhost/core_db",
+        "jwt_secret_key": SecretStr("x" * 32),
+    }
+    empty_credentials_settings = required_settings | {
+        "smtp_user": "",
+        "smtp_password": "",
+    }
 
-    with pytest.raises(ValueError, match="SMTP_USER and SMTP_PASSWORD"):
-        mail_service.MailService(settings=settings)
+    with pytest.raises(ValidationError):
+        Settings(**settings_sources, **required_settings)
+
+    with pytest.raises(ValidationError):
+        Settings(**settings_sources, **empty_credentials_settings)
 
 
 def make_settings(

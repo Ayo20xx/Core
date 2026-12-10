@@ -25,14 +25,6 @@ jinja_env = Environment(
 class MailService:
     def __init__(self, settings: Settings = setting) -> None:
         self.settings = settings
-        self._validate_settings()
-
-    def _validate_settings(self) -> None:
-        if (
-            not self.settings.smtp_user
-            or not self.settings.smtp_password.get_secret_value()
-        ):
-            raise ValueError("SMTP_USER and SMTP_PASSWORD must be configured")
 
     async def send_verification_code(self, to_email: str, code: str) -> None:
         """Send a verification code email."""

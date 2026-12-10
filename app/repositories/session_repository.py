@@ -5,7 +5,6 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.auth_session import RefreshToken, UserSession
-from app.models.user import User
 
 
 class SessionRepository:
@@ -48,13 +47,6 @@ class SessionRepository:
         session_id: UUID,
     ) -> UserSession | None:
         return await session.get(UserSession, session_id)
-
-    async def get_user(
-        self,
-        session: AsyncSession,
-        user_id: UUID,
-    ) -> User | None:
-        return await session.get(User, user_id)
 
     async def add_rotated_token(
         self,

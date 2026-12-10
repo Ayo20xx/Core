@@ -411,8 +411,8 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
     _redis, session, user, _verification, _mail = verification_setup
     monkeypatch.setattr(
         auth,
-        "AuthService",
-        lambda redis: auth_service.AuthService(
+        "LoginService",
+        lambda redis: auth_service.LoginService(
             repository=FakeRepository(user),
             redis=redis,
         ),
@@ -440,6 +440,29 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
 
 
 @pytest.mark.asyncio
+async def test_revoke_user_session_returns_no_content(monkeypatch):
+    class FakeSessionService:
+        async def revoke_session(self, *_args):
+            return True
+
+    monkeypatch.setattr(auth, "SessionService", FakeSessionService)
+    response = Response()
+
+    result = await auth.revoke_user_session(
+        "session-id",
+        object(),
+        SimpleNamespace(
+            session=SimpleNamespace(id="different-session"),
+            user=SimpleNamespace(id="user-id"),
+        ),
+        response,
+    )
+
+    assert result is response
+    assert response.status_code == 204
+
+
+@pytest.mark.asyncio
 async def test_unknown_email_checks_dummy_password_hash(
     monkeypatch: pytest.MonkeyPatch,
     verification_setup,
@@ -452,7 +475,7 @@ async def test_unknown_email_checks_dummy_password_hash(
         return False
 
     monkeypatch.setattr(auth_service, "verify_password_hash", reject_password)
-    service = auth_service.AuthService(
+    service = auth_service.LoginService(
         repository=FakeRepository(None),
         redis=redis,
     )
@@ -490,8 +513,8 @@ async def test_login_maps_account_state_errors(
     monkeypatch.setattr(auth_service, "verify_password_hash", lambda *_args: True)
     monkeypatch.setattr(
         auth,
-        "AuthService",
-        lambda redis: auth_service.AuthService(
+        "LoginService",
+        lambda redis: auth_service.LoginService(
             repository=FakeRepository(user),
             redis=redis,
         ),

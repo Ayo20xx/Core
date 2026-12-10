@@ -8,8 +8,8 @@ class Settings(BaseSettings):
     database_url: str
     smtp_host: str = "smtp.fastmail.com"
     smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: SecretStr = SecretStr("")
+    smtp_user: str = Field(min_length=1)
+    smtp_password: SecretStr = Field(min_length=1)
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret_key: SecretStr = Field(min_length=32)
     access_token_ttl_minutes: int = Field(default=15, gt=0)

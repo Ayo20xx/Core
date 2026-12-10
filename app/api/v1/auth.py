@@ -19,7 +19,7 @@ from app.schemas.auth import (
     VerificationEmailRequest,
 )
 from app.schemas.user import UsersCreate, UsersRead
-from app.services.auth_service import AuthService
+from app.services.auth_service import AuthService, LoginService
 from app.services.session_service import SessionService
 from app.services.verification_service import VerificationService
 
@@ -109,7 +109,7 @@ async def login(
     redis: RedisDep,
 ) -> TokenResponse:
     client_ip = request.client.host if request.client else None
-    user = await AuthService(redis=redis).authenticate(
+    user = await LoginService(redis=redis).authenticate(
         db,
         body.email,
         body.password,
@@ -202,5 +202,5 @@ async def revoke_user_session(
         raise HTTPException(status_code=404, detail="Session not found")
     if session_id == current.session.id:
         _clear_refresh_cookie(response)
-
+    response.status_code = 204
     return response

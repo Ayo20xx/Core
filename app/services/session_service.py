@@ -13,6 +13,7 @@ from app.exceptions.auth import InvalidRefreshToken, RefreshTokenReuseDetected
 from app.models.auth_session import RefreshToken, UserSession
 from app.models.user import User
 from app.repositories.session_repository import SessionRepository
+from app.repositories.user_repository import UserRepository
 
 
 @dataclass(frozen=True)
@@ -39,13 +40,17 @@ def hash_refresh_token(token: str) -> str:
 
 
 class SessionService:
-    def __init__(self, repository: SessionRepository | None = None) -> None:
+    def __init__(
+        self,
+        repository: SessionRepository | None = None,
+        user_repository: UserRepository | None = None,
+    ) -> None:
         self.repository = repository or SessionRepository()
+        self.user_repository = user_repository or UserRepository()
 
     @staticmethod
     def _issue_token(
         session_row: UserSession,
-        now: datetime,
         replacing_token: RefreshToken | None = None,
     ) -> str:
         raw_token = secrets.token_urlsafe(32)
@@ -54,7 +59,6 @@ class SessionService:
             expires_at=session_row.expires_at,
         )
         token_row.session = session_row
-        session_row.last_used_at = now
         if replacing_token is not None:
             replacing_token.replaced_by = token_row
         return raw_token
@@ -92,14 +96,15 @@ class SessionService:
         if session_row is None:
             return None
 
-        user = await self.repository.get_user(db, user_id)
+        user = await self.user_repository.get(db, user_id)
+        if user is None:
+            return None
         if (
             self._session_usability(session_row, user, user_id, now)
             is not SessionUsability.ACTIVE
         ):
             return None
 
-        assert user is not None
         if session_row.last_used_at <= now - timedelta(minutes=5):
             session_row.last_used_at = now
             await db.commit()
@@ -120,7 +125,8 @@ class SessionService:
             user_agent=user_agent,
             expires_at=expires_at,
         )
-        raw_token = self._issue_token(session_row, now)
+        session_row.last_used_at = now
+        raw_token = self._issue_token(session_row)
         await self.repository.add_session(db, session_row)
         await db.commit()
         return SessionCredentials(
@@ -157,7 +163,7 @@ class SessionService:
             await db.rollback()
             raise InvalidRefreshToken
 
-        user = await self.repository.get_user(db, session_row.user_id)
+        user = await self.user_repository.get(db, session_row.user_id)
         usability = self._session_usability(
             session_row,
             user,
@@ -174,9 +180,9 @@ class SessionService:
 
         new_raw_token = self._issue_token(
             session_row,
-            now,
             replacing_token=token_row,
         )
+        session_row.last_used_at = now
         await self.repository.add_rotated_token(
             db,
             token_row,
