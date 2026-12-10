@@ -4,7 +4,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
-from app.exceptions.auth import LoginAccountInactive
+from app.exceptions.auth import (
+    EmailAlreadyRegistered,
+    InvalidCredentials,
+    LoginAccountInactive,
+    LoginAttemptsExceeded,
+    LoginEmailNotVerified,
+    LoginRateLimitUnavailable,
+)
 from app.exceptions.base import AppError
 from app.exceptions.verification import (
     EmailAlreadyVerified,
@@ -20,7 +27,15 @@ from app.exceptions.verification import (
 logger = logging.getLogger(__name__)
 
 ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
+    EmailAlreadyRegistered: (409, "Email already registered"),
+    InvalidCredentials: (401, "Invalid email or password"),
     LoginAccountInactive: (403, "This account is inactive"),
+    LoginEmailNotVerified: (403, "Verify your email before logging in"),
+    LoginAttemptsExceeded: (
+        429,
+        "Too many failed login attempts. Try again later.",
+    ),
+    LoginRateLimitUnavailable: (503, "Login is temporarily unavailable"),
     VerificationCodeNotFound: (400, "Code expired or not found"),
     VerificationCodeInvalid: (400, "Invalid verification code"),
     VerificationCodeAlreadyUsed: (400, "Code expired or not found"),

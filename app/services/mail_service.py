@@ -28,7 +28,10 @@ class MailService:
         self._validate_settings()
 
     def _validate_settings(self) -> None:
-        if not self.settings.smtp_user or not self.settings.smtp_password:
+        if (
+            not self.settings.smtp_user
+            or not self.settings.smtp_password.get_secret_value()
+        ):
             raise ValueError("SMTP_USER and SMTP_PASSWORD must be configured")
 
     async def send_verification_code(self, to_email: str, code: str) -> None:
@@ -54,7 +57,7 @@ class MailService:
             ) as smtp:
                 await smtp.login(
                     self.settings.smtp_user,
-                    self.settings.smtp_password,
+                    self.settings.smtp_password.get_secret_value(),
                 )
                 await smtp.send_message(message)
         except (ValueError, aiosmtplib.SMTPException, OSError) as exc:

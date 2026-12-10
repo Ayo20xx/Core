@@ -4,14 +4,17 @@ from types import SimpleNamespace
 
 import pytest
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
-from fastapi import HTTPException
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.responses import Response
 
 from app.api.v1 import auth
-from app.exceptions.auth import InvalidCredentials, LoginAccountInactive
+from app.exceptions.auth import (
+    InvalidCredentials,
+    LoginAccountInactive,
+    LoginAttemptsExceeded,
+    LoginEmailNotVerified,
+)
 from app.exceptions.base import AppError
 from app.exceptions.verification import (
     VerificationAttemptsExceeded,
@@ -292,7 +295,7 @@ async def test_resend_is_limited_by_cooldown(verification_setup):
     await service.resend(session, user.email)
 
     assert redis.expirations[
-        f"verification:resend-cooldown:{user.email}"
+        f"verification:cooldown:{user.email}"
     ] == verification_service.RESEND_COOLDOWN_SECONDS
     with pytest.raises(VerificationResendTooSoon) as error:
         await service.resend(session, user.email)
@@ -415,8 +418,8 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
         ),
     )
 
-    def reject_password(_password: str, _password_hash: str):
-        raise VerifyMismatchError
+    def reject_password(_password: str, _password_hash: str) -> bool:
+        return False
 
     monkeypatch.setattr(auth_service, "verify_password_hash", reject_password)
     request = SimpleNamespace(
@@ -429,13 +432,11 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
     )
 
     for _ in range(login_rate_limiter.LOGIN_EMAIL_FAILURE_LIMIT):
-        with pytest.raises(HTTPException) as error:
+        with pytest.raises(InvalidCredentials):
             await auth.login(session, body, request, Response(), _redis)
-        assert error.value.status_code == 401
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(LoginAttemptsExceeded):
         await auth.login(session, body, request, Response(), _redis)
-    assert error.value.status_code == 429
 
 
 @pytest.mark.asyncio
@@ -448,7 +449,7 @@ async def test_unknown_email_checks_dummy_password_hash(
 
     def reject_password(_password: str, password_hash: str) -> bool:
         verified_hashes.append(password_hash)
-        raise VerifyMismatchError
+        return False
 
     monkeypatch.setattr(auth_service, "verify_password_hash", reject_password)
     service = auth_service.AuthService(
@@ -469,10 +470,10 @@ async def test_unknown_email_checks_dummy_password_hash(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("verified", "active", "expected_detail"),
+    ("verified", "active"),
     (
-        (False, True, "Verify your email before logging in"),
-        (True, False, "This account is inactive"),
+        (False, True),
+        (True, False),
     ),
 )
 async def test_login_maps_account_state_errors(
@@ -480,7 +481,6 @@ async def test_login_maps_account_state_errors(
     verification_setup,
     verified: bool,
     active: bool,
-    expected_detail: str,
 ) -> None:
     redis, session, user, _verification, _mail = verification_setup
     if verified:
@@ -502,7 +502,7 @@ async def test_login_maps_account_state_errors(
     )
 
     if active:
-        with pytest.raises(HTTPException) as error:
+        with pytest.raises(LoginEmailNotVerified):
             await auth.login(
                 session,
                 LoginRequest(email=user.email, password="correct-password"),
@@ -510,8 +510,6 @@ async def test_login_maps_account_state_errors(
                 Response(),
                 redis,
             )
-        assert error.value.status_code == 403
-        assert error.value.detail == expected_detail
     else:
         with pytest.raises(LoginAccountInactive) as error:
             await auth.login(

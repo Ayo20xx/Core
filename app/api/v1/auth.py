@@ -6,14 +6,7 @@ from fastapi.responses import JSONResponse
 from app.api.deps import CurrentAuthDep, SessionDep
 from app.core.config import setting
 from app.core.redis import RedisDep
-from app.exceptions.auth import (
-    EmailException,
-    InvalidCredentials,
-    InvalidRefreshToken,
-    LoginAttemptsExceeded,
-    LoginEmailNotVerified,
-    LoginRateLimitUnavailable,
-)
+from app.exceptions.auth import InvalidRefreshToken
 from app.exceptions.verification import (
     EmailAlreadyVerified,
     VerificationUserNotFound,
@@ -65,10 +58,7 @@ async def register(
     redis: RedisDep,
 ) -> UsersRead:
     service = AuthService()
-    try:
-        user = await service.register(session, body)
-    except EmailException as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    user = await service.register(session, body)
 
     await VerificationService(redis).send_registration_code(user.email)
 
@@ -119,30 +109,12 @@ async def login(
     redis: RedisDep,
 ) -> TokenResponse:
     client_ip = request.client.host if request.client else None
-    try:
-        user = await AuthService(redis=redis).authenticate(
-            db,
-            body.email,
-            body.password,
-            client_ip,
-        )
-    except InvalidCredentials as exc:
-        raise HTTPException(status_code=401, detail="Invalid email or password") from exc
-    except LoginEmailNotVerified as exc:
-        raise HTTPException(
-            status_code=403,
-            detail="Verify your email before logging in",
-        ) from exc
-    except LoginAttemptsExceeded as exc:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many failed login attempts. Try again later.",
-        ) from exc
-    except LoginRateLimitUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Login is temporarily unavailable",
-        ) from exc
+    user = await AuthService(redis=redis).authenticate(
+        db,
+        body.email,
+        body.password,
+        client_ip,
+    )
 
     user_agent = request.headers.get("user-agent")
     credentials = await SessionService().create_session(
@@ -230,5 +202,5 @@ async def revoke_user_session(
         raise HTTPException(status_code=404, detail="Session not found")
     if session_id == current.session.id:
         _clear_refresh_cookie(response)
-    response.status_code = 204
+
     return response

@@ -1,11 +1,11 @@
-from argon2.exceptions import VerifyMismatchError
+
 from redis.asyncio import Redis as RedisClient
 from sqlalchemy import exc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password, verify_password_hash
 from app.exceptions.auth import (
-    EmailException,
+    EmailAlreadyRegistered,
     InvalidCredentials,
     LoginAccountInactive,
     LoginEmailNotVerified,
@@ -42,10 +42,8 @@ class AuthService:
         password_hash = (
             user.password_hash if user is not None else self._DUMMY_PASSWORD_HASH
         )
-        try:
-            password_matches = verify_password_hash(password, password_hash)
-        except VerifyMismatchError:
-            password_matches = False
+
+        password_matches = verify_password_hash(password, password_hash)
 
         if user is None or not password_matches:
             await self.login_rate_limiter.record_failure(email, ip)
@@ -75,4 +73,4 @@ class AuthService:
             return user
         except exc.IntegrityError as error:
             await session.rollback()
-            raise EmailException("Email already taken.") from error
+            raise EmailAlreadyRegistered from error

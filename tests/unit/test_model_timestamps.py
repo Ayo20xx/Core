@@ -12,3 +12,6 @@ def test_timestamp_columns_have_database_defaults():
     for model, column_names in timestamp_columns:
         for column_name in column_names:
             assert model.__table__.c[column_name].server_default is not None
+
+    assert "updated_at" not in UserSession.__table__.c
+    assert "updated_at" not in RefreshToken.__table__.c

@@ -112,7 +112,7 @@ class VerificationService:
         return user
 
     async def resend(self, session: AsyncSession, email: str) -> None:
-        cooldown_key = f"verification:resend-cooldown:{email}"
+        cooldown_key = f"verification:cooldown:{email}"
         try:
             acquired = await self.redis.set(
                 cooldown_key,

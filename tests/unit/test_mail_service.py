@@ -1,6 +1,7 @@
 import ssl
 
 import pytest
+from pydantic import SecretStr
 
 from app.core.config import Settings, setting
 from app.services import mail_service
@@ -11,6 +12,7 @@ class FakeSMTP:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
         self.sent_message = None
+        self.login_credentials = None
 
     async def __aenter__(self):
         return self
@@ -18,8 +20,8 @@ class FakeSMTP:
     async def __aexit__(self, *_args):
         return None
 
-    async def login(self, _username, _password):
-        return None
+    async def login(self, username, password):
+        self.login_credentials = (username, password)
 
     async def send_message(self, message):
         self.sent_message = message
@@ -39,6 +41,7 @@ async def test_verification_email_uses_supported_tls_context(monkeypatch):
     assert smtp.kwargs["start_tls"] is True
     assert isinstance(smtp.kwargs["tls_context"], ssl.SSLContext)
     assert "ssl_context" not in smtp.kwargs
+    assert smtp.login_credentials == ("sender@example.test", "test-password")
     assert smtp.sent_message["To"] == "customer@example.test"
     html_body = smtp.sent_message.get_body(preferencelist=("html",)).get_content()
     assert "012345" in html_body
@@ -88,7 +91,7 @@ def make_settings(
             "smtp_host": "smtp.example.test",
             "smtp_port": 587,
             "smtp_user": smtp_user,
-            "smtp_password": smtp_password,
+            "smtp_password": SecretStr(smtp_password),
         }
     )
 

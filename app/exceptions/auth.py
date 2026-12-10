@@ -1,7 +1,7 @@
 from app.exceptions.base import AppError
 
 
-class EmailException(Exception):
+class EmailAlreadyRegistered(AppError):
     pass
 
 
@@ -15,11 +15,11 @@ class RefreshTokenReuseDetected(InvalidRefreshToken):
         super().__init__("Refresh token reuse detected; this session was revoked")
 
 
-class InvalidCredentials(Exception):
+class InvalidCredentials(AppError):
     pass
 
 
-class LoginEmailNotVerified(Exception):
+class LoginEmailNotVerified(AppError):
     pass
 
 
@@ -27,9 +27,9 @@ class LoginAccountInactive(AppError):
     pass
 
 
-class LoginAttemptsExceeded(Exception):
+class LoginAttemptsExceeded(AppError):
     pass
 
 
-class LoginRateLimitUnavailable(Exception):
+class LoginRateLimitUnavailable(AppError):
     pass
