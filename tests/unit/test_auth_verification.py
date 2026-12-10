@@ -463,6 +463,28 @@ async def test_revoke_user_session_returns_no_content(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_logout_returns_no_content(monkeypatch):
+    class FakeSessionService:
+        async def revoke_session(self, *_args):
+            return True
+
+    monkeypatch.setattr(auth, "SessionService", FakeSessionService)
+    response = Response()
+
+    result = await auth.logout(
+        object(),
+        SimpleNamespace(
+            session=SimpleNamespace(id="session-id"),
+            user=SimpleNamespace(id="user-id"),
+        ),
+        response,
+    )
+
+    assert result is response
+    assert response.status_code == 204
+
+
+@pytest.mark.asyncio
 async def test_unknown_email_checks_dummy_password_hash(
     monkeypatch: pytest.MonkeyPatch,
     verification_setup,

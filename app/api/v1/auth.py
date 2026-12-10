@@ -169,6 +169,7 @@ async def logout(
         current.user.id,
     )
     _clear_refresh_cookie(response)
+    response.status_code = 204
     return response
 
 
