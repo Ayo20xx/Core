@@ -4,11 +4,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.core.config import Database_url
+from app.core.config import setting
 
 engine = create_async_engine(
-    url= Database_url,
-    echo= True 
+    url=setting.database_url,
+    echo=False,
 
 )
 
@@ -19,5 +19,5 @@ SessionLocal= async_sessionmaker(
 )
 
 async def get_session():
-    async with SessionLocal as session:
+    async with SessionLocal() as session:
         yield session 
