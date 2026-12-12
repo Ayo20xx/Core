@@ -1,7 +1,5 @@
-import json
-
 import pytest
-from fastapi.responses import JSONResponse
+from fastapi import HTTPException
 from starlette.responses import Response
 
 from app.api.v1 import auth
@@ -19,7 +17,7 @@ from app.exceptions.auth import InvalidRefreshToken, RefreshTokenReuseDetected
         ),
     ),
 )
-async def test_refresh_token_errors_share_the_same_response_path(
+async def test_refresh_token_errors_raise_unauthorized_and_clear_cookie(
     monkeypatch: pytest.MonkeyPatch,
     error: InvalidRefreshToken,
     detail: str,
@@ -33,16 +31,13 @@ async def test_refresh_token_errors_share_the_same_response_path(
             raise error
 
     monkeypatch.setattr(auth, "SessionService", FakeSessionService)
+    response = Response()
 
-    response = await auth.refresh_access_token(
-        object(),
-        Response(),
-        "refresh-token",
-    )
+    with pytest.raises(HTTPException) as raised:
+        await auth.refresh_access_token(object(), response, "refresh-token")
 
-    assert isinstance(response, JSONResponse)
-    assert response.status_code == 401
-    assert json.loads(response.body) == {"detail": detail}
+    assert raised.value.status_code == 401
+    assert raised.value.detail == detail
     cookie_header = response.headers["set-cookie"].lower()
     assert "max-age=0" in cookie_header
     assert "path=/api/v1/auth" in cookie_header

@@ -1,9 +1,8 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
 
-from app.api.deps import CurrentAuthDep, SessionDep
+from app.api.deps import CurrentAuthDep, LoginServiceDep, SessionDep
 from app.core.config import setting
 from app.core.redis import RedisDep
 from app.exceptions.auth import InvalidRefreshToken
@@ -19,7 +18,7 @@ from app.schemas.auth import (
     VerificationEmailRequest,
 )
 from app.schemas.user import UsersCreate, UsersRead
-from app.services.auth_service import AuthService, LoginService
+from app.services.auth_service import AuthService
 from app.services.session_service import SessionService
 from app.services.verification_service import VerificationService
 
@@ -106,10 +105,10 @@ async def login(
     body: LoginRequest,
     request: Request,
     response: Response,
-    redis: RedisDep,
+    login_service: LoginServiceDep,
 ) -> TokenResponse:
     client_ip = request.client.host if request.client else None
-    user = await LoginService(redis=redis).authenticate(
+    user = await login_service.authenticate(
         db,
         body.email,
         body.password,
@@ -136,19 +135,15 @@ async def refresh_access_token(
     db: SessionDep,
     response: Response,
     refresh_token: str | None = Cookie(default=None, alias=REFRESH_COOKIE_NAME),
-) -> TokenResponse | JSONResponse:
+) -> TokenResponse:
     if refresh_token is None:
         raise HTTPException(status_code=401, detail="Refresh token is missing")
 
     try:
         credentials = await SessionService().rotate_refresh_token(db, refresh_token)
     except InvalidRefreshToken as exc:
-        error_response = JSONResponse(
-            status_code=401,
-            content={"detail": str(exc)},
-        )
-        _clear_refresh_cookie(error_response)
-        return error_response
+        _clear_refresh_cookie(response)
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
 
     _set_refresh_cookie(response, credentials.refresh_token)
     return TokenResponse(
@@ -159,12 +154,12 @@ async def refresh_access_token(
 
 @router.post("/logout", status_code=204)
 async def logout(
-    db: SessionDep,
+    session: SessionDep,
     current: CurrentAuthDep,
     response: Response,
 ) -> Response:
     await SessionService().revoke_session(
-        db,
+        session,
         current.session.id,
         current.user.id,
     )
@@ -175,10 +170,10 @@ async def logout(
 
 @router.get("/sessions", response_model=list[UserSessionRead])
 async def list_user_sessions(
-    db: SessionDep,
+    session: SessionDep,
     current: CurrentAuthDep,
 ) -> list[UserSessionRead]:
-    sessions = await SessionService().list_sessions(db, current.user.id)
+    sessions = await SessionService().list_sessions(session, current.user.id)
     return [
         UserSessionRead.model_validate(item).model_copy(
             update={"is_current": item.id == current.session.id}
@@ -190,12 +185,12 @@ async def list_user_sessions(
 @router.delete("/sessions/{session_id}", status_code=204)
 async def revoke_user_session(
     session_id: UUID,
-    db: SessionDep,
+    session: SessionDep,
     current: CurrentAuthDep,
     response: Response,
 ) -> Response:
     revoked = await SessionService().revoke_session(
-        db,
+        session,
         session_id,
         current.user.id,
     )

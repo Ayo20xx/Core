@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.responses import Response
 
+from app.api.deps import get_login_service
 from app.api.v1 import auth
 from app.exceptions.auth import (
     InvalidCredentials,
@@ -406,16 +407,20 @@ def test_login_device_name_is_normalized_and_limited():
         )
 
 
+def test_login_service_dependency_uses_injected_redis(verification_setup):
+    redis, _session, _user, _verification, _mail = verification_setup
+
+    service = get_login_service(redis)
+
+    assert service.login_rate_limiter.redis is redis
+
+
 @pytest.mark.asyncio
 async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setup):
     _redis, session, user, _verification, _mail = verification_setup
-    monkeypatch.setattr(
-        auth,
-        "LoginService",
-        lambda redis: auth_service.LoginService(
-            repository=FakeRepository(user),
-            redis=redis,
-        ),
+    login_service = auth_service.LoginService(
+        repository=FakeRepository(user),
+        redis=_redis,
     )
 
     def reject_password(_password: str, _password_hash: str) -> bool:
@@ -433,10 +438,10 @@ async def test_login_rate_limits_failed_passwords(monkeypatch, verification_setu
 
     for _ in range(login_rate_limiter.LOGIN_EMAIL_FAILURE_LIMIT):
         with pytest.raises(InvalidCredentials):
-            await auth.login(session, body, request, Response(), _redis)
+            await auth.login(session, body, request, Response(), login_service)
 
     with pytest.raises(LoginAttemptsExceeded):
-        await auth.login(session, body, request, Response(), _redis)
+        await auth.login(session, body, request, Response(), login_service)
 
 
 @pytest.mark.asyncio
@@ -533,13 +538,9 @@ async def test_login_maps_account_state_errors(
     user.is_active = active
 
     monkeypatch.setattr(auth_service, "verify_password_hash", lambda *_args: True)
-    monkeypatch.setattr(
-        auth,
-        "LoginService",
-        lambda redis: auth_service.LoginService(
-            repository=FakeRepository(user),
-            redis=redis,
-        ),
+    login_service = auth_service.LoginService(
+        repository=FakeRepository(user),
+        redis=redis,
     )
     request = SimpleNamespace(
         client=SimpleNamespace(host="203.0.113.10"),
@@ -553,7 +554,7 @@ async def test_login_maps_account_state_errors(
                 LoginRequest(email=user.email, password="correct-password"),
                 request,
                 Response(),
-                redis,
+                login_service,
             )
     else:
         with pytest.raises(LoginAccountInactive) as error:
@@ -562,6 +563,6 @@ async def test_login_maps_account_state_errors(
                 LoginRequest(email=user.email, password="correct-password"),
                 request,
                 Response(),
-                redis,
+                login_service,
             )
         assert isinstance(error.value, AppError)
