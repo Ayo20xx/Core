@@ -18,7 +18,9 @@ from app.services.login_rate_limiter import LoginRateLimiter
 
 class AuthService:
     def __init__(self, repository: UserRepository | None = None) -> None:
-        self.repository = repository or UserRepository()
+        self.repository = (
+            repository if repository is not None else UserRepository()
+        )
 
     async def register(self, session: AsyncSession, body: UsersCreate) -> User:
         password_hash = hash_password(body.password)
@@ -47,7 +49,9 @@ class LoginService:
         redis: RedisClient,
         repository: UserRepository | None = None,
     ) -> None:
-        self.repository = repository or UserRepository()
+        self.repository = (
+            repository if repository is not None else UserRepository()
+        )
         self.login_rate_limiter = LoginRateLimiter(redis)
 
     async def authenticate(

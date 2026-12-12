@@ -64,6 +64,9 @@ class _SessionRepository:
         self.session_row = session_row
         self.sessions = sessions or []
 
+    def __bool__(self) -> bool:
+        return False
+
     async def get_session(self, _db, _session_id):
         return self.session_row
 
@@ -75,6 +78,9 @@ class _UserRepository:
     def __init__(self, user: User | None) -> None:
         self.user = user
 
+    def __bool__(self) -> bool:
+        return False
+
     async def get(self, _db, _user_id):
         return self.user
 
@@ -85,6 +91,16 @@ class _AsyncSession:
 
     async def commit(self) -> None:
         self.commits += 1
+
+
+def test_session_service_preserves_falsey_repositories() -> None:
+    repository = _SessionRepository()
+    user_repository = _UserRepository(None)
+
+    service = SessionService(repository, user_repository)
+
+    assert service.repository is repository
+    assert service.user_repository is user_repository
 
 
 @pytest.mark.parametrize(

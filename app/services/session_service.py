@@ -45,8 +45,12 @@ class SessionService:
         repository: SessionRepository | None = None,
         user_repository: UserRepository | None = None,
     ) -> None:
-        self.repository = repository or SessionRepository()
-        self.user_repository = user_repository or UserRepository()
+        self.repository = (
+            repository if repository is not None else SessionRepository()
+        )
+        self.user_repository = (
+            user_repository if user_repository is not None else UserRepository()
+        )
 
     @staticmethod
     def _issue_token(

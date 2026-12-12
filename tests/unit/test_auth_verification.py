@@ -116,6 +116,9 @@ class FakeRepository:
     def __init__(self, user):
         self.user = user
 
+    def __bool__(self):
+        return False
+
     async def get_by_email(self, _session, email: str):
         return self.user if self.user is not None and self.user.email == email else None
 
@@ -135,6 +138,11 @@ class FakeMail:
         if self.fail:
             raise MailDeliveryError("Unable to deliver verification email")
         self.codes.append(code)
+
+
+class FalseyFakeMail(FakeMail):
+    def __bool__(self):
+        return False
 
 
 def make_user():
@@ -405,6 +413,29 @@ def test_login_device_name_is_normalized_and_limited():
             password="password",
             device_name="x" * 101,
         )
+
+
+def test_auth_service_preserves_falsey_repository():
+    repository = FakeRepository(None)
+
+    service = auth_service.AuthService(repository=repository)
+
+    assert service.repository is repository
+
+
+def test_verification_service_preserves_falsey_mail_service(verification_setup):
+    redis, _session, _user, _verification, _mail = verification_setup
+    mail_service = FalseyFakeMail()
+    repository = FakeRepository(None)
+
+    service = verification_service.VerificationService(
+        redis,
+        repository=repository,
+        mail_service=mail_service,
+    )
+
+    assert service.repository is repository
+    assert service.mail_service is mail_service
 
 
 def test_login_service_dependency_uses_injected_redis(verification_setup):

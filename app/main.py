@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 
@@ -10,13 +10,10 @@ from app.exceptions.handlers import register_exception_handlers
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    try:
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(engine.dispose)
+        stack.push_async_callback(close_redis)
         yield
-    finally:
-        try:
-            await close_redis()
-        finally:
-            await engine.dispose()
 
 
 app = FastAPI(title="CORE", lifespan=lifespan)

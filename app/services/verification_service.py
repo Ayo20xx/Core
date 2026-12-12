@@ -44,8 +44,12 @@ class VerificationService:
         mail_service: MailService | None = None,
     ) -> None:
         self.redis = redis
-        self.repository = repository or UserRepository()
-        self.mail_service = mail_service or MailService()
+        self.repository = (
+            repository if repository is not None else UserRepository()
+        )
+        self.mail_service = (
+            mail_service if mail_service is not None else MailService()
+        )
 
     async def send_code(self, email: str) -> None:
         code = f"{secrets.randbelow(1_000_000):06d}"
