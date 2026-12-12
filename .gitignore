@@ -233,3 +233,7 @@ __pycache__/
 .coverage
 htmlcov/
 .DS_Store
+
+AGENTS.md
+docs/auth-flow.md
+
