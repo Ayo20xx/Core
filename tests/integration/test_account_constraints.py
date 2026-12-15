@@ -1,13 +1,21 @@
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, engine
 from app.models.account import Account, AccountStatusAudit
 from app.models.user import User
 from app.models.wallet import Wallet
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def dispose_database_engine():
+    yield
+    await engine.dispose()
 
 
 async def _add_user(session: AsyncSession) -> User:
@@ -38,7 +46,23 @@ async def test_user_can_have_multiple_accounts():
 
         await session.flush()
 
-        assert len(user.accounts) == 2
+        accounts = await session.scalars(
+            select(Account).where(Account.user_id == user.id)
+        )
+        account_rows = list(accounts)
+        assert len(account_rows) == 2
+        assert {account.status for account in account_rows} == {"PENDING"}
+        await session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_account_rejects_unsupported_status():
+    async with SessionLocal() as session:
+        user = await _add_user(session)
+        session.add(Account(user=user, status="INVALID"))
+
+        with pytest.raises(IntegrityError):
+            await session.flush()
         await session.rollback()
 
 
@@ -97,6 +121,30 @@ async def test_wallet_defaults_to_zero_eur():
 
 
 @pytest.mark.asyncio
+async def test_initial_status_audit_fields_are_persisted():
+    async with SessionLocal() as session:
+        account = await _add_account(session)
+        audit = AccountStatusAudit(
+            account=account,
+            previous_status=None,
+            new_status="PENDING",
+            actor_type="SYSTEM",
+            actor_id=None,
+            reason="ACCOUNT_CREATED",
+        )
+        session.add(audit)
+        await session.flush()
+
+        assert audit.previous_status is None
+        assert audit.new_status == "PENDING"
+        assert audit.actor_type == "SYSTEM"
+        assert audit.actor_id is None
+        assert audit.reason == "ACCOUNT_CREATED"
+        assert audit.changed_at.tzinfo is not None
+        await session.rollback()
+
+
+@pytest.mark.asyncio
 async def test_user_deletion_is_restricted_when_account_exists():
     async with SessionLocal() as session:
         user = await _add_user(session)
@@ -126,6 +174,24 @@ async def test_account_deletion_is_restricted_when_financial_records_exist():
         )
         await session.flush()
         await session.delete(account)
+
+        with pytest.raises(IntegrityError):
+            await session.flush()
+        await session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_status_audit_rejects_unsupported_status():
+    async with SessionLocal() as session:
+        account = await _add_account(session)
+        session.add(
+            AccountStatusAudit(
+                account=account,
+                previous_status=None,
+                new_status="INVALID",
+                actor_type="SYSTEM",
+            )
+        )
 
         with pytest.raises(IntegrityError):
             await session.flush()
