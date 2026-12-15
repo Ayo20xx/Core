@@ -9,6 +9,10 @@ from redis.exceptions import RedisError
 from app.api.deps import get_session
 from app.api.v1 import auth
 from app.core.redis import get_redis
+from app.exceptions.account import (
+    AccountAlreadyProvisioned,
+    AccountProvisioningUserNotFound,
+)
 from app.exceptions.auth import (
     EmailAlreadyRegistered,
     InvalidCredentials,
@@ -32,6 +36,8 @@ from app.exceptions.verification import (
 )
 
 MAPPED_ERRORS = (
+    (AccountProvisioningUserNotFound, 404, "User not found"),
+    (AccountAlreadyProvisioned, 409, "Account already provisioned"),
     (EmailAlreadyRegistered, 409, "Email already registered"),
     (InvalidCredentials, 401, "Invalid email or password"),
     (LoginAccountInactive, 403, "This account is inactive"),
