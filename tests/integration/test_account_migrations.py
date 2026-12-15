@@ -7,29 +7,47 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import inspect, select
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from app.core.config import setting
 from app.models.user import User
 
+APPROVED_MIGRATION_DATABASE_NAME = "core_migration_test"
 MIGRATION_DATABASE_URL = os.getenv("MIGRATION_TEST_DATABASE_URL")
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
-pytestmark = pytest.mark.skipif(
-    MIGRATION_DATABASE_URL is None,
-    reason="MIGRATION_TEST_DATABASE_URL must point to a disposable database",
-)
 
+def _validate_disposable_database_url(
+    database_url: str, application_database_url: str
+) -> None:
+    try:
+        url = make_url(database_url)
+        application_url = make_url(application_database_url)
+    except ArgumentError:
+        pytest.fail("Migration test database URL is invalid.", pytrace=False)
 
-def _validate_disposable_database_url(database_url: str) -> None:
-    url = make_url(database_url)
     if (
-        url.host not in {"127.0.0.1", "localhost"}
-        or url.database is None
-        or "migration_test" not in url.database.lower()
+        url.get_backend_name() != "postgresql"
+        or url.host not in {"127.0.0.1", "localhost"}
+        or url.database != APPROVED_MIGRATION_DATABASE_NAME
     ):
         pytest.fail(
-            "Migration tests require a loopback PostgreSQL database whose name "
-            "contains 'migration_test'; the test resets its schema."
+            "Migration tests require PostgreSQL on localhost with the approved "
+            "disposable database name; the test resets its schema.",
+            pytrace=False,
+        )
+
+    def database_identity(parsed_url):
+        host = parsed_url.host.lower() if parsed_url.host else None
+        if host in {"localhost", "127.0.0.1", "::1"}:
+            host = "localhost"
+        return host, parsed_url.port or 5432, parsed_url.database
+
+    if database_identity(url) == database_identity(application_url):
+        pytest.fail(
+            "Migration tests must not target the configured application database.",
+            pytrace=False,
         )
 
 
@@ -136,11 +154,66 @@ async def _schema_snapshot(database_url: str) -> dict[str, object]:
         await engine.dispose()
 
 
+def test_migration_database_guard_accepts_approved_disposable_database():
+    _validate_disposable_database_url(
+        "postgresql+asyncpg://127.0.0.1:55432/core_migration_test",
+        "postgresql+asyncpg://localhost:5442/core_db",
+    )
+
+
+def test_migration_database_guard_rejects_development_database():
+    with pytest.raises(pytest.fail.Exception):
+        _validate_disposable_database_url(
+            "postgresql+asyncpg://localhost:5442/core_db",
+            "postgresql+asyncpg://localhost:5442/core_db",
+        )
+
+
+def test_migration_database_guard_rejects_non_loopback_database():
+    with pytest.raises(pytest.fail.Exception):
+        _validate_disposable_database_url(
+            "postgresql+asyncpg://db.example.test:55432/core_migration_test",
+            "postgresql+asyncpg://localhost:5442/core_db",
+        )
+
+
+def test_migration_database_guard_rejects_non_postgresql_database():
+    with pytest.raises(pytest.fail.Exception):
+        _validate_disposable_database_url(
+            "mysql://localhost:55432/core_migration_test",
+            "postgresql+asyncpg://localhost:5442/core_db",
+        )
+
+
+def test_migration_database_guard_rejects_incorrect_database_name():
+    with pytest.raises(pytest.fail.Exception):
+        _validate_disposable_database_url(
+            "postgresql+asyncpg://localhost:55432/not_the_approved_database",
+            "postgresql+asyncpg://localhost:5442/core_db",
+        )
+
+
+def test_migration_database_guard_rejects_configured_application_database():
+    configured_database_url = (
+        "postgresql+asyncpg://127.0.0.1:55432/core_migration_test"
+    )
+    with pytest.raises(pytest.fail.Exception):
+        _validate_disposable_database_url(
+            "postgresql+asyncpg://localhost:55432/core_migration_test",
+            configured_database_url,
+        )
+
+
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    MIGRATION_DATABASE_URL is None,
+    reason="MIGRATION_TEST_DATABASE_URL must point to a disposable database",
+)
 async def test_account_migration_upgrade_downgrade_and_reupgrade():
+    """Run on an approved disposable DB, resetting it to base before setup."""
     database_url = MIGRATION_DATABASE_URL
     assert database_url is not None
-    _validate_disposable_database_url(database_url)
+    _validate_disposable_database_url(database_url, setting.database_url)
 
     _run_alembic(database_url, "downgrade", "base")
     _run_alembic(database_url, "upgrade", "8c4e0cf1621a")
