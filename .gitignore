@@ -234,6 +234,9 @@ __pycache__/
 htmlcov/
 .DS_Store
 
+# Local architecture working notes
+/DECISIONS.md
+
 AGENTS.md
 docs/auth-flow.md
 
