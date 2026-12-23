@@ -1,5 +1,6 @@
 from uuid import UUID, uuid4
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.account import (
@@ -32,12 +33,9 @@ class AccountService:
         session: AsyncSession,
         user_id: UUID,
     ) -> Account:
-        user = await self.user_repository.get_for_update(session, user_id)
+        user = await self.user_repository.get(session, user_id)
         if user is None:
             raise AccountProvisioningUserNotFound
-
-        if await self.account_repository.exists_for_user(session, user_id):
-            raise AccountAlreadyProvisioned
 
         account = Account(
             id=uuid4(),
@@ -53,4 +51,29 @@ class AccountService:
                 reason=AccountStatusAuditReason.ACCOUNT_CREATED,
             )
         )
-        return await self.account_repository.add(session, account)
+        try:
+            return await self.account_repository.add(session, account)
+        except IntegrityError as error:
+            original_error: BaseException | None = error.orig
+            constraint_name = None
+            while original_error is not None:
+                constraint_name = getattr(
+                    original_error,
+                    "constraint_name",
+                    None,
+                )
+                if constraint_name is None:
+                    diagnostic = getattr(original_error, "diag", None)
+                    constraint_name = getattr(
+                        diagnostic,
+                        "constraint_name",
+                        None,
+                    )
+                if constraint_name is not None:
+                    break
+                original_error = (
+                    original_error.__cause__ or original_error.__context__
+                )
+            if constraint_name != "uq_accounts_user_id":
+                raise
+            raise AccountAlreadyProvisioned from error

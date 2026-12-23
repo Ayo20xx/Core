@@ -1,6 +1,7 @@
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.account import (
@@ -36,7 +37,7 @@ class UserRepositoryStub(UserRepository):
     def __init__(self, user: User | None) -> None:
         self.user = user
 
-    async def get_for_update(
+    async def get(
         self,
         _session: AsyncSession,
         _user_id: UUID,
@@ -46,17 +47,9 @@ class UserRepositoryStub(UserRepository):
 
 
 class AccountRepositoryStub(AccountRepository):
-    def __init__(self, already_exists: bool = False) -> None:
-        self.already_exists = already_exists
+    def __init__(self, error: IntegrityError | None = None) -> None:
+        self.error = error
         self.added: list[Account] = []
-
-    async def exists_for_user(
-        self,
-        _session: AsyncSession,
-        _user_id: UUID,
-    ) -> bool:
-        del _session, _user_id
-        return self.already_exists
 
     async def add(
         self,
@@ -64,6 +57,8 @@ class AccountRepositoryStub(AccountRepository):
         account: Account,
     ) -> Account:
         del _session
+        if self.error is not None:
+            raise self.error
         self.added.append(account)
         return account
 
@@ -71,9 +66,9 @@ class AccountRepositoryStub(AccountRepository):
 def _make_service(
     *,
     user: User | None,
-    already_exists: bool = False,
+    error: IntegrityError | None = None,
 ) -> tuple[AccountService, AccountRepositoryStub]:
-    account_repository = AccountRepositoryStub(already_exists)
+    account_repository = AccountRepositoryStub(error)
     service = AccountService(
         account_repository=account_repository,
         user_repository=UserRepositoryStub(user),
@@ -109,20 +104,39 @@ async def test_provision_account_builds_initial_records_without_committing() -> 
 
 
 @pytest.mark.asyncio
-async def test_provision_account_rejects_an_existing_account() -> None:
+async def test_provision_account_translates_user_unique_violation() -> None:
+    class UniqueViolation(Exception):
+        constraint_name = "uq_accounts_user_id"
+
     user_id = uuid4()
-    service, accounts = _make_service(
+    service, _accounts = _make_service(
         user=User(id=user_id),
-        already_exists=True,
+        error=IntegrityError("insert", {}, UniqueViolation()),
     )
     session = RecordingSession()
 
     with pytest.raises(AccountAlreadyProvisioned):
         await service.provision_account(session, user_id)
 
-    assert accounts.added == []
     assert session.flush_count == 0
     assert session.commit_count == 0
+
+
+@pytest.mark.asyncio
+async def test_provision_account_does_not_translate_other_integrity_errors() -> None:
+    class OtherConstraintViolation(Exception):
+        constraint_name = "fk_accounts_user_id_users"
+
+    error = IntegrityError("insert", {}, OtherConstraintViolation())
+    service, _accounts = _make_service(
+        user=User(id=uuid4()),
+        error=error,
+    )
+
+    with pytest.raises(IntegrityError) as raised:
+        await service.provision_account(RecordingSession(), uuid4())
+
+    assert raised.value is error
 
 
 @pytest.mark.asyncio

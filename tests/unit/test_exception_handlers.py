@@ -36,7 +36,6 @@ from app.exceptions.verification import (
 )
 
 MAPPED_ERRORS = (
-    (AccountProvisioningUserNotFound, 404, "User not found"),
     (AccountAlreadyProvisioned, 409, "Account already provisioned"),
     (EmailAlreadyRegistered, 409, "Email already registered"),
     (InvalidCredentials, 401, "Invalid email or password"),
@@ -114,7 +113,11 @@ def _all_subclasses(base: type[Exception]) -> set[type[Exception]]:
 
 
 def test_every_concrete_app_error_resolves_to_a_mapping() -> None:
-    marker_bases = {AppError, VerificationError}
+    marker_bases = {
+        AppError,
+        VerificationError,
+        AccountProvisioningUserNotFound,
+    }
     for error_type in _all_subclasses(AppError) - marker_bases:
         error = (
             VerificationResendTooSoon(1)
@@ -137,6 +140,14 @@ async def test_unmapped_app_error_returns_generic_internal_error() -> None:
     finally:
         del UnmappedAppError
         gc.collect()
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error"}
+
+
+@pytest.mark.asyncio
+async def test_provisioning_user_not_found_returns_generic_internal_error() -> None:
+    response = await _response_for_error(AccountProvisioningUserNotFound())
 
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error"}

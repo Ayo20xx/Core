@@ -6,7 +6,6 @@ from redis.exceptions import RedisError
 
 from app.exceptions.account import (
     AccountAlreadyProvisioned,
-    AccountProvisioningUserNotFound,
 )
 from app.exceptions.auth import (
     EmailAlreadyRegistered,
@@ -31,7 +30,6 @@ from app.exceptions.verification import (
 logger = logging.getLogger(__name__)
 
 ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
-    AccountProvisioningUserNotFound: (404, "User not found"),
     AccountAlreadyProvisioned: (409, "Account already provisioned"),
     EmailAlreadyRegistered: (409, "Email already registered"),
     InvalidCredentials: (401, "Invalid email or password"),

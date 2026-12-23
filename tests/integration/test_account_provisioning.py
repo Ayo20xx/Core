@@ -122,6 +122,7 @@ async def test_second_provisioning_attempt_is_rejected(
     with pytest.raises(AccountAlreadyProvisioned):
         await service.provision_account(db_session, user.id)
 
+    await db_session.rollback()
     assert await _account_count(db_session, user.id) == 1
 
 
