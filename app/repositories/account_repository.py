@@ -19,5 +19,4 @@ class AccountRepository:
 
     async def add(self, session: AsyncSession, account: Account) -> Account:
         session.add(account)
-        await session.flush()
         return account

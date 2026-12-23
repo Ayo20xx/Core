@@ -4,11 +4,11 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    CheckConstraint,
     DateTime,
+    Enum as SAEnum,
     ForeignKey,
     Index,
-    String,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -28,13 +28,28 @@ class AccountStatus(StrEnum):
     CLOSED = "CLOSED"
 
 
+class AccountStatusAuditActorType(StrEnum):
+    SYSTEM = "SYSTEM"
+
+
+class AccountStatusAuditReason(StrEnum):
+    ACCOUNT_CREATED = "ACCOUNT_CREATED"
+
+
+def _enum_column(enum_class: type[StrEnum], name: str) -> SAEnum:
+    return SAEnum(
+        enum_class,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        values_callable=lambda members: [member.value for member in members],
+    )
+
+
 class Account(CreatedAtMixin, Base):
     __tablename__ = "accounts"
     __table_args__ = (
-        CheckConstraint(
-            "status IN ('PENDING', 'ACTIVE', 'SUSPENDED', 'CLOSED')",
-            name="ck_accounts_status",
-        ),
+        UniqueConstraint("user_id", name="uq_accounts_user_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -50,12 +65,11 @@ class Account(CreatedAtMixin, Base):
             ondelete="RESTRICT",
         ),
         nullable=False,
-        index=True,
     )
-    status: Mapped[str] = mapped_column(
-        String(20),
+    status: Mapped[AccountStatus] = mapped_column(
+        _enum_column(AccountStatus, "ck_accounts_status"),
         nullable=False,
-        default=AccountStatus.PENDING.value,
+        default=AccountStatus.PENDING,
         server_default=AccountStatus.PENDING.value,
     )
 
@@ -73,15 +87,6 @@ class Account(CreatedAtMixin, Base):
 class AccountStatusAudit(Base):
     __tablename__ = "account_status_audits"
     __table_args__ = (
-        CheckConstraint(
-            "previous_status IS NULL OR previous_status IN "
-            "('PENDING', 'ACTIVE', 'SUSPENDED', 'CLOSED')",
-            name="ck_account_status_audits_previous_status",
-        ),
-        CheckConstraint(
-            "new_status IN ('PENDING', 'ACTIVE', 'SUSPENDED', 'CLOSED')",
-            name="ck_account_status_audits_new_status",
-        ),
         Index(
             "ix_account_status_audits_account_changed_at",
             "account_id",
@@ -103,11 +108,26 @@ class AccountStatusAudit(Base):
         ),
         nullable=False,
     )
-    previous_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    new_status: Mapped[str] = mapped_column(String(20), nullable=False)
-    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    previous_status: Mapped[AccountStatus | None] = mapped_column(
+        _enum_column(AccountStatus, "ck_account_status_audits_previous_status"),
+        nullable=True,
+    )
+    new_status: Mapped[AccountStatus] = mapped_column(
+        _enum_column(AccountStatus, "ck_account_status_audits_new_status"),
+        nullable=False,
+    )
+    actor_type: Mapped[AccountStatusAuditActorType] = mapped_column(
+        _enum_column(
+            AccountStatusAuditActorType,
+            "ck_account_status_audits_actor_type",
+        ),
+        nullable=False,
+    )
     actor_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
-    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reason: Mapped[AccountStatusAuditReason | None] = mapped_column(
+        _enum_column(AccountStatusAuditReason, "ck_account_status_audits_reason"),
+        nullable=True,
+    )
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

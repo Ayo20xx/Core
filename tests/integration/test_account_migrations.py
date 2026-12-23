@@ -254,16 +254,18 @@ async def test_account_migration_upgrade_downgrade_and_reupgrade():
         "changed_at",
     }.issubset(upgraded["columns"]["account_status_audits"])
 
-    assert "ix_accounts_user_id" in upgraded["indexes"]["accounts"]
     assert (
         "ix_account_status_audits_account_changed_at"
         in upgraded["indexes"]["account_status_audits"]
     )
+    assert "uq_accounts_user_id" in upgraded["unique_constraints"]["accounts"]
     assert (
         "uq_wallets_account_id_currency_code"
         in upgraded["unique_constraints"]["wallets"]
     )
-    assert "ck_accounts_status" in upgraded["check_constraints"]["accounts"]
+    assert {
+        "ck_accounts_status",
+    }.issubset(upgraded["check_constraints"]["accounts"])
     assert {
         "ck_wallets_currency_code_eur",
         "ck_wallets_balance_minor_units_nonnegative",
@@ -271,6 +273,8 @@ async def test_account_migration_upgrade_downgrade_and_reupgrade():
     assert {
         "ck_account_status_audits_previous_status",
         "ck_account_status_audits_new_status",
+        "ck_account_status_audits_actor_type",
+        "ck_account_status_audits_reason",
     }.issubset(upgraded["check_constraints"]["account_status_audits"])
 
     expected_foreign_keys = {

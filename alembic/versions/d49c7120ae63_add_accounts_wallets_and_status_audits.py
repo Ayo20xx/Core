@@ -15,6 +15,18 @@ branch_labels = None
 depends_on = None
 
 
+ACCOUNT_STATUSES = ("PENDING", "ACTIVE", "SUSPENDED", "CLOSED")
+
+
+def _enum(values: tuple[str, ...], name: str) -> sa.Enum:
+    return sa.Enum(
+        *values,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+    )
+
+
 def upgrade() -> None:
     op.create_table(
         "accounts",
@@ -26,7 +38,7 @@ def upgrade() -> None:
         ),
         sa.Column(
             "status",
-            sa.String(length=20),
+            _enum(ACCOUNT_STATUSES, "ck_accounts_status"),
             server_default="PENDING",
             nullable=False,
         ),
@@ -36,10 +48,6 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.CheckConstraint(
-            "status IN ('PENDING', 'ACTIVE', 'SUSPENDED', 'CLOSED')",
-            name="ck_accounts_status",
-        ),
         sa.ForeignKeyConstraint(
             ["user_id"],
             ["users.id"],
@@ -47,8 +55,8 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("user_id", name="uq_accounts_user_id"),
     )
-    op.create_index("ix_accounts_user_id", "accounts", ["user_id"])
 
     op.create_table(
         "wallets",
@@ -98,25 +106,35 @@ def upgrade() -> None:
         "account_status_audits",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("account_id", sa.Uuid(), nullable=False),
-        sa.Column("previous_status", sa.String(length=20), nullable=True),
-        sa.Column("new_status", sa.String(length=20), nullable=False),
-        sa.Column("actor_type", sa.String(length=32), nullable=False),
+        sa.Column(
+            "previous_status",
+            _enum(
+                ACCOUNT_STATUSES,
+                "ck_account_status_audits_previous_status",
+            ),
+            nullable=True,
+        ),
+        sa.Column(
+            "new_status",
+            _enum(ACCOUNT_STATUSES, "ck_account_status_audits_new_status"),
+            nullable=False,
+        ),
+        sa.Column(
+            "actor_type",
+            _enum(("SYSTEM",), "ck_account_status_audits_actor_type"),
+            nullable=False,
+        ),
         sa.Column("actor_id", sa.Uuid(), nullable=True),
-        sa.Column("reason", sa.String(length=255), nullable=True),
+        sa.Column(
+            "reason",
+            _enum(("ACCOUNT_CREATED",), "ck_account_status_audits_reason"),
+            nullable=True,
+        ),
         sa.Column(
             "changed_at",
             sa.DateTime(timezone=True),
             server_default=sa.func.now(),
             nullable=False,
-        ),
-        sa.CheckConstraint(
-            "new_status IN ('PENDING', 'ACTIVE', 'SUSPENDED', 'CLOSED')",
-            name="ck_account_status_audits_new_status",
-        ),
-        sa.CheckConstraint(
-            "previous_status IS NULL OR previous_status IN "
-            "('PENDING', 'ACTIVE', 'SUSPENDED', 'CLOSED')",
-            name="ck_account_status_audits_previous_status",
         ),
         sa.ForeignKeyConstraint(
             ["account_id"],
@@ -140,5 +158,4 @@ def downgrade() -> None:
     )
     op.drop_table("account_status_audits")
     op.drop_table("wallets")
-    op.drop_index("ix_accounts_user_id", table_name="accounts")
     op.drop_table("accounts")
