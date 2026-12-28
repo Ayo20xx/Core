@@ -157,7 +157,7 @@ async def test_database_rejects_unsupported_audit_actor_type(
                 "id": uuid4(),
                 "account_id": account.id,
                 "status": AccountStatus.PENDING.value,
-                "actor_type": "INVALID",
+                "actor_type": "NOPE",
             },
         )
     await db_session.rollback()

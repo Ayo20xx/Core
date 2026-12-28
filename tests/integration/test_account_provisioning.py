@@ -118,6 +118,7 @@ async def test_second_provisioning_attempt_is_rejected(
     user = await _add_user(db_session)
     service = AccountService()
     await service.provision_account(db_session, user.id)
+    await db_session.commit()
 
     with pytest.raises(AccountAlreadyProvisioned):
         await service.provision_account(db_session, user.id)
