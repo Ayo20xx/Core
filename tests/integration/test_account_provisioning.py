@@ -116,15 +116,16 @@ async def test_second_provisioning_attempt_is_rejected(
     db_session: AsyncSession,
 ) -> None:
     user = await _add_user(db_session)
+    user_id = user.id
     service = AccountService()
-    await service.provision_account(db_session, user.id)
+    await service.provision_account(db_session, user_id)
     await db_session.commit()
 
     with pytest.raises(AccountAlreadyProvisioned):
-        await service.provision_account(db_session, user.id)
+        await service.provision_account(db_session, user_id)
 
     await db_session.rollback()
-    assert await _account_count(db_session, user.id) == 1
+    assert await _account_count(db_session, user_id) == 1
 
 
 class FailingAccountRepository(AccountRepository):

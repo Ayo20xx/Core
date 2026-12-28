@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from enum import Enum, StrEnum
+from enum import StrEnum
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -66,7 +66,12 @@ class Account(CreatedAtMixin, Base):
         ),
         nullable=False,
     )
-    status: Mapped[AccountStatus] = mapped_column(_enum_column(AccountStatus,"ck_account_status"), nullable=False, default=AccountStatus.PENDING, server_default=AccountStatus.PENDING.value)
+    status: Mapped[AccountStatus] = mapped_column(
+        _enum_column(AccountStatus, "ck_accounts_status"),
+        nullable=False,
+        default=AccountStatus.PENDING,
+        server_default=AccountStatus.PENDING.value,
+    )
 
     user: Mapped["User"] = relationship(back_populates="accounts")
     wallets: Mapped[list["Wallet"]] = relationship(

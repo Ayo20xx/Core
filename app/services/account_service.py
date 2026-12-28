@@ -25,8 +25,8 @@ class AccountService:
         account_repository: AccountRepository | None = None,
         user_repository: UserRepository | None = None,
     ) -> None:
-        self.account_repository = account_repository or AccountRepository()
-        self.user_repository = user_repository or UserRepository()
+        self.account_repository = account_repository 
+        self.user_repository = user_repository 
 
     async def provision_account(
         self,
