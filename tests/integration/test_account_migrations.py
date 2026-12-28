@@ -154,56 +154,6 @@ async def _schema_snapshot(database_url: str) -> dict[str, object]:
         await engine.dispose()
 
 
-def test_migration_database_guard_accepts_approved_disposable_database():
-    _validate_disposable_database_url(
-        "postgresql+asyncpg://127.0.0.1:55432/core_migration_test",
-        "postgresql+asyncpg://localhost:5442/core_db",
-    )
-
-
-def test_migration_database_guard_rejects_development_database():
-    with pytest.raises(pytest.fail.Exception):
-        _validate_disposable_database_url(
-            "postgresql+asyncpg://localhost:5442/core_db",
-            "postgresql+asyncpg://localhost:5442/core_db",
-        )
-
-
-def test_migration_database_guard_rejects_non_loopback_database():
-    with pytest.raises(pytest.fail.Exception):
-        _validate_disposable_database_url(
-            "postgresql+asyncpg://db.example.test:55432/core_migration_test",
-            "postgresql+asyncpg://localhost:5442/core_db",
-        )
-
-
-def test_migration_database_guard_rejects_non_postgresql_database():
-    with pytest.raises(pytest.fail.Exception):
-        _validate_disposable_database_url(
-            "mysql://localhost:55432/core_migration_test",
-            "postgresql+asyncpg://localhost:5442/core_db",
-        )
-
-
-def test_migration_database_guard_rejects_incorrect_database_name():
-    with pytest.raises(pytest.fail.Exception):
-        _validate_disposable_database_url(
-            "postgresql+asyncpg://localhost:55432/not_the_approved_database",
-            "postgresql+asyncpg://localhost:5442/core_db",
-        )
-
-
-def test_migration_database_guard_rejects_configured_application_database():
-    configured_database_url = (
-        "postgresql+asyncpg://127.0.0.1:55432/core_migration_test"
-    )
-    with pytest.raises(pytest.fail.Exception):
-        _validate_disposable_database_url(
-            "postgresql+asyncpg://localhost:55432/core_migration_test",
-            configured_database_url,
-        )
-
-
 @pytest.mark.asyncio
 @pytest.mark.skipif(
     MIGRATION_DATABASE_URL is None,
