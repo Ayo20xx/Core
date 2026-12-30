@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import close_redis
 from app.core.security import hash_password
@@ -13,6 +14,23 @@ from app.main import app
 from app.models.user import User
 
 TEST_PASSWORD = "correct horse battery staple"
+
+
+@pytest_asyncio.fixture
+async def db_session() -> AsyncIterator[AsyncSession]:
+    async with engine.connect() as connection:
+        outer_transaction = await connection.begin()
+        async with AsyncSession(
+            bind=connection,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        ) as session:
+            try:
+                yield session
+            finally:
+                await session.rollback()
+        await outer_transaction.rollback()
+    await engine.dispose()
 
 
 @dataclass(frozen=True)

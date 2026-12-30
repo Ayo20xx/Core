@@ -41,6 +41,7 @@ jobs:
       ENVIRONMENT: test
       DATABASE_URL: postgresql+asyncpg://core_user:core_dev_password@localhost:5442/core_db
       REDIS_URL: redis://localhost:6379/0
+      MIGRATION_TEST_DATABASE_URL: postgresql+asyncpg://core_user:core_dev_password@localhost:5442/core_migration_test
       SMTP_USER: ci@example.test
       SMTP_PASSWORD: ci-only-not-a-real-password
       JWT_SECRET_KEY: CI_ONLY_signing_key_do_not_use_outside_tests_0123456789
@@ -57,6 +58,30 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Create migration test database
+        run: |
+          python - <<'PY'
+          import asyncio
+          import os
+
+          from sqlalchemy.ext.asyncio import create_async_engine
+
+          async def main():
+              engine = create_async_engine(os.environ["DATABASE_URL"])
+              try:
+                  async with engine.connect() as connection:
+                      connection = await connection.execution_options(
+                          isolation_level="AUTOCOMMIT"
+                      )
+                      await connection.exec_driver_sql(
+                          "CREATE DATABASE core_migration_test"
+                      )
+              finally:
+                  await engine.dispose()
+
+          asyncio.run(main())
+          PY
 
       - name: Run migrations
         run: python -m alembic upgrade head
