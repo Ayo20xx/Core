@@ -423,6 +423,68 @@ def test_auth_service_preserves_falsey_repository():
     assert service.repository is repository
 
 
+@pytest.mark.asyncio
+async def test_registration_email_is_sent_only_after_commit(monkeypatch):
+    events = []
+
+    class FakeAuthService:
+        async def register(self, _session, _body):
+            events.append("committed")
+            return make_user()
+
+    class FakeVerificationService:
+        def __init__(self, _redis):
+            pass
+
+        async def send_registration_code(self, email):
+            events.append(("email", email))
+
+    monkeypatch.setattr(auth, "AuthService", FakeAuthService)
+    monkeypatch.setattr(auth, "VerificationService", FakeVerificationService)
+    body = UsersCreate(
+        email="customer@example.com",
+        first_name="Test",
+        last_name="Customer",
+        password="correct horse battery staple",
+    )
+
+    result = await auth.register(object(), body, FakeRedis())
+
+    assert events == ["committed", ("email", "customer@example.com")]
+    assert result.email == "customer@example.com"
+
+
+@pytest.mark.asyncio
+async def test_registration_email_is_not_sent_when_register_fails(monkeypatch):
+    events = []
+
+    class FakeAuthService:
+        async def register(self, _session, _body):
+            events.append("failed")
+            raise RuntimeError("registration failed")
+
+    class FakeVerificationService:
+        def __init__(self, _redis):
+            pass
+
+        async def send_registration_code(self, _email):
+            events.append("email")
+
+    monkeypatch.setattr(auth, "AuthService", FakeAuthService)
+    monkeypatch.setattr(auth, "VerificationService", FakeVerificationService)
+    body = UsersCreate(
+        email="customer@example.com",
+        first_name="Test",
+        last_name="Customer",
+        password="correct horse battery staple",
+    )
+
+    with pytest.raises(RuntimeError, match="registration failed"):
+        await auth.register(object(), body, FakeRedis())
+
+    assert events == ["failed"]
+
+
 def test_verification_service_preserves_falsey_mail_service(verification_setup):
     redis, _session, _user, _verification, _mail = verification_setup
     mail_service = FalseyFakeMail()

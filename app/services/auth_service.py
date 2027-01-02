@@ -13,16 +13,48 @@ from app.exceptions.auth import (
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import UsersCreate
+from app.services.account_service import AccountService
 from app.services.login_rate_limiter import LoginRateLimiter
 
 
+def _integrity_constraint_name(error: exc.IntegrityError) -> str | None:
+    original_error: BaseException | None = error.orig
+    while original_error is not None:
+        constraint_name = getattr(original_error, "constraint_name", None)
+        if constraint_name is None:
+            diagnostic = getattr(original_error, "diag", None)
+            constraint_name = getattr(diagnostic, "constraint_name", None)
+        if constraint_name is not None:
+            return constraint_name
+        original_error = (
+            original_error.__cause__ or original_error.__context__
+        )
+    return None
+
+
 class AuthService:
-    def __init__(self, repository: UserRepository | None = None) -> None:
+    def __init__(
+        self,
+        repository: UserRepository | None = None,
+        account_service: AccountService | None = None,
+    ) -> None:
         self.repository = (
             repository if repository is not None else UserRepository()
         )
+        self.account_service = (
+            account_service
+            if account_service is not None
+            else AccountService()
+        )
 
     async def register(self, session: AsyncSession, body: UsersCreate) -> User:
+        existing_user = await self.repository.get_by_email(
+            session,
+            body.email,
+        )
+        if existing_user is not None:
+            raise EmailAlreadyRegistered
+
         password_hash = hash_password(body.password)
 
         user = User(
@@ -34,11 +66,21 @@ class AuthService:
 
         try:
             user = await self.repository.add(session, user)
+            await self.account_service.provision_account(session, user.id)
             await session.commit()
             return user
         except exc.IntegrityError as error:
             await session.rollback()
-            raise EmailAlreadyRegistered from error
+            if _integrity_constraint_name(error) in {
+                "ix_users_email",
+                "uq_users_email",
+                "users_email_key",
+            }:
+                raise EmailAlreadyRegistered from error
+            raise
+        except BaseException:
+            await session.rollback()
+            raise
 
 
 class LoginService:

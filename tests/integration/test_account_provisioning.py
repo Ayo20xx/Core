@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionLocal, engine
 from app.exceptions.account import AccountAlreadyProvisioned
+from app.exceptions.auth import EmailAlreadyRegistered
 from app.models.account import (
     Account,
     AccountStatus,
@@ -19,7 +20,9 @@ from app.models.account import (
 from app.models.user import User
 from app.models.wallet import Wallet
 from app.repositories.account_repository import AccountRepository
+from app.schemas.user import UsersCreate
 from app.services.account_service import AccountService
+from app.services.auth_service import AuthService
 
 
 @pytest_asyncio.fixture
@@ -205,3 +208,95 @@ async def test_concurrent_provisioning_creates_only_one_account(
         assert (
             await _account_count(session, committed_provisioning_user_id) == 1
         )
+
+
+@pytest.mark.asyncio
+async def test_registration_persists_user_account_wallet_and_audit(
+    db_session: AsyncSession,
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    body = UsersCreate(
+        email=email,
+        first_name="Registration",
+        last_name="Customer",
+        password="correct horse battery staple",
+    )
+
+    user = await AuthService().register(db_session, body)
+
+    accounts = list(
+        await db_session.scalars(
+            select(Account).where(Account.user_id == user.id)
+        )
+    )
+    assert len(accounts) == 1
+    account = accounts[0]
+    assert account.status is AccountStatus.PENDING
+
+    wallet = await db_session.scalar(
+        select(Wallet).where(Wallet.account_id == account.id)
+    )
+    assert wallet is not None
+    assert wallet.currency_code == "EUR"
+    assert wallet.balance_minor_units == 0
+
+    audit = await db_session.scalar(
+        select(AccountStatusAudit).where(
+            AccountStatusAudit.account_id == account.id
+        )
+    )
+    assert audit is not None
+    assert audit.previous_status is None
+    assert audit.new_status is AccountStatus.PENDING
+    assert audit.actor_type is AccountStatusAuditActorType.SYSTEM
+    assert audit.actor_id is None
+    assert audit.reason is AccountStatusAuditReason.ACCOUNT_CREATED
+
+
+@pytest.mark.asyncio
+async def test_registration_duplicate_email_rolls_back_without_provisioning(
+    db_session: AsyncSession,
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    existing = await _add_user(db_session)
+    existing.email = email
+    await db_session.flush()
+    body = UsersCreate(
+        email=email,
+        first_name="Duplicate",
+        last_name="Customer",
+        password="correct horse battery staple",
+    )
+
+    with pytest.raises(EmailAlreadyRegistered):
+        await AuthService().register(db_session, body)
+
+    account_count = await db_session.scalar(
+        select(Account.id).where(Account.user_id == existing.id)
+    )
+    assert account_count is None
+
+
+@pytest.mark.asyncio
+async def test_registration_provisioning_failure_rolls_back_all_records(
+    db_session: AsyncSession,
+) -> None:
+    email = f"{uuid4().hex}@example.com"
+    body = UsersCreate(
+        email=email,
+        first_name="Rollback",
+        last_name="Customer",
+        password="correct horse battery staple",
+    )
+    service = AuthService(
+        account_service=AccountService(
+            account_repository=FailingAccountRepository(),
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="simulated account persistence failure"):
+        await service.register(db_session, body)
+
+    assert await db_session.scalar(
+        select(User.id).where(User.email == email)
+    ) is None

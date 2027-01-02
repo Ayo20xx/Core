@@ -37,31 +37,31 @@ blocking future personal and business accounts.
 - `User` represents customer identity and authentication.
 - `Account` represents a financial relationship and belongs to exactly one
   User.
-- The database architecture supports a User owning multiple Accounts.
+- PostgreSQL enforces one Account per User in V1 with a unique constraint on
+  `accounts.user_id`.
 - V1 registration creates exactly one Account per User. Additional personal
   or business Accounts are outside this phase.
 - Each Account belongs to exactly one User.
 - Each Wallet belongs to exactly one Account.
 - Each Account may have multiple currency-specific Wallets, with at most one
   Wallet for each currency.
-- The database must not permanently constrain `Account.user_id` to be unique
-  if that would prevent the agreed future multiple-account architecture.
+- Future multi-account support requires revisiting this constraint, provisioning
+  logic, and tests.
 
 ### Rationale
 
-Identity and financial-account lifecycles are different concerns. The
-one-to-many User–Account relationship accommodates future account products
-without changing the core relationship shape. Separate currency Wallets avoid
+Identity and financial-account lifecycles are different concerns. For V1, the
+unique `accounts.user_id` constraint makes the exactly-one-Account invariant
+explicit and prevents duplicate provisioning. Separate currency Wallets avoid
 mixing different denominations and currency-specific precision in a single
 balance. A unique `(account_id, currency_code)` constraint makes the intended
 currency-specific wallet identity explicit.
 
 ### Disadvantages and limitations
 
-- V1's “exactly one Account” behavior is enforced by registration/business
-  logic rather than a permanent database uniqueness constraint. Future
-  account-creation paths must not accidentally violate the V1 behavior before
-  that functionality is approved.
+- V1 provisioning relies on the database unique constraint. Future
+  account-creation paths must handle `uq_accounts_user_id` deliberately before
+  multi-account support is approved.
 - Applications performing multi-currency operations must explicitly check
   currency compatibility; separate wallets do not define exchange or
   conversion semantics.
@@ -632,8 +632,9 @@ consider adding exact clauses that:
    record with `NULL -> PENDING`.
 3. New EUR Wallets start at zero integer minor units.
 4. The database currency constraint permits EUR only in V1.
-5. The database relationship supports multiple Accounts per User, while V1
-   registration creates exactly one.
+5. V1 PostgreSQL enforces one Account per User with
+   `uq_accounts_user_id`; future multi-account support requires revisiting
+   this constraint and provisioning behavior.
 6. KYC and Fraud Detection are independent authorities for their respective
    records; CORE consumes their facts but owns CORE Account lifecycle decisions.
 
